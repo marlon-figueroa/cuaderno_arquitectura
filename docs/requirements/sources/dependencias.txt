@@ -1,0 +1,15 @@
+# Dependencias para generar el PDF con Pandoc + Python
+
+Requisitos básicos del sistema:
+- Python 3.8+ instalado y en PATH
+- Pandoc instalado (vía chocolatey): choco install pandoc
+
+Paquetes Python a instalar:
+pip install jinja2 reportlab
+
+Opcional (si quieres generar también HTML):
+pip install python-markdown
+
+Verificación de instalación:
+python -c "import reportlab, jinja2; print('✓ Dependencias OK')"
+

@@ -1,0 +1,78 @@
+# Título: Cuadernillo de Arquitectura de Software
+
+## Índice Estructurado (Optimizado para Pandoc + Python)
+
+---
+## Primera parte: Fundamentos
+- Cap. 1: Introducción a la arquitectura de software y principios de diseño
+- Cap. 2: Decisiones arquitectónicas, contexto, trade-offs y gobierno
+
+## Segunda parte: Estilos y patrones
+- Cap. 3: Monolito, monolito modular y microservicios
+- Cap. 4: Arquitecturas orientadas a eventos y sistemas distribuidos  
+- Cap. 5: APIs, integración y ecosistemas
+
+## Tercera parte: Cloud y operaciones
+- Cap. 6: Arquitectura cloud-native, contenedores y orquestación
+- Cap. 7: Serverless, edge y plataformas para desarrolladores
+
+## Cuarta parte: IA, calidad y seguridad
+- Cap. 8: Arquitecturas para IA, agentes y automatización
+- Cap. 9: DevSecOps, seguridad por diseño y cumplimiento
+- Cap. 10: Observabilidad, confiabilidad y calidad continua
+
+## Quinta parte: Evolución y modernización
+- Cap. 11: Modernización de aplicaciones y gestión de deuda técnica
+- Cap. 12: Casos de uso, decisiones y guía práctica de adopción
+
+---
+## Notas de implementación Pandoc+Python
+
+**Capítulos:** Guardar cada capítulo como `capitulo_01.md`, `capitulo_02.md`, etc.  
+**Metadatos:** Usar YAML en el encabezado (autor, fecha, copyright)  
+**Imágenes:** Rellenar `./imagenes` con rutas relativas a los archivos `.md`  
+**CSS:** Definir estilos globales en `metadata.yaml` o `styles.css`  
+**Portadas:** Añadir una página por capítulo antes de su contenido usando `\---\n` para breaks
+
+## Script Python sugerido:
+
+```python
+# generar_pdf.py
+from pathlib import Path, Glob
+import subprocess, yaml
+
+def main():
+    docs = Path("docs")
+    chapters = sorted(docs.glob("capitulo_*.md"))
+    
+    # Unir todo con portadas individuales
+    output = "capitulo_01.md"
+    for ch in chapters:
+        content = ch.read_text()
+        
+        # Añadir portada automática antes de cada capítulo
+        title = ch.stem.replace("capitulo_", "").replace(".md", "")
+        cover = f"""
+# Cuadernillo de Arquitectura de Software
+        
+## {title}
+
+---
+"""
+        output.write_text(cover + content)
+    
+    # Generar PDF con Pandoc
+    subprocess.run([
+        "pandoc", str(output), 
+        "-o", "Cuaderno_Arquitectura.pdf",
+        "--css=styles.css",  # o un estilo inline en el markdown
+        "--metadata-file=metadata.yaml"
+    ])
+
+if __name__ == "__main__":
+    main()
+```
+
+## Dependencias:
+
+`pandoc`, `PyPDF2/reportlab`, `python-docx` (si se añaden elementos), `jinja2` (plantillas CSS dinámicas)

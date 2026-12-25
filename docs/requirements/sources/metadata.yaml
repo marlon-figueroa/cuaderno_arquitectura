@@ -1,0 +1,45 @@
+# Metadatos del Cuadernillo de Arquitectura de Software
+# Este archivo se usa con --metadata-file en Pandoc
+
+title: Cuadernillo de Arquitectura de Software
+subtitle: Guía práctica para arquitectos y desarrolladores
+author: Equipo de Arquitectura
+date: 
+  - "2026"  # año actual
+lang: es-ES
+editorial-settings:
+  color: azul-tech
+  margin: 2.5cm
+  font-family: Calibri
+
+keywords:
+  - arquitectura-de-sistemas
+  - diseño-de-software
+  - cloud-native
+  - microservicios
+  - serverless
+  - observabilidad
+  - devsecops
+  - ia-en-arquitectura
+  - modernización
+  - patrones-de-diseño
+
+description: "Documento técnico sobre principios de arquitectura de software, desde fundamentos hasta prácticas modernas en IA, seguridad y operaciones cloud-native."
+
+license: CC-BY-4.0
+generated-with: 
+  - Pandoc (v2.19+)
+  - Python script generar_pdf.py
+  - Estilos CSS personalizados
+
+toc-title: "Índice del Documento"
+toc-depth: 3
+number-sections: true
+include-in-header: null
+reference-documents: []
+cite-as-is: false
+main-title: "Cuadernillo de Arquitectura de Software"
+subtitle-meta: ""
+author-meta: 
+  - name: "Equipo de Arquitectura"
+    affiliations: []
