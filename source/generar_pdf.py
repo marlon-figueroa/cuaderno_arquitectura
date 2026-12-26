@@ -432,6 +432,10 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = Fals
                 "base",
                 "-c",
                 str(MERMAID_BW_CONFIG),
+                "--size",
+                "2200",
+                "-s",
+                "2",
             ]
         )
     elif navy and MERMAID_NAVY_CONFIG.is_file():

@@ -384,6 +384,25 @@ Entrega sugerida: `imagenes/lab09-stride-checkout.md` con diagrama Mermaid, tabl
 **Contexto**: marketplace B2C con SPA, API Checkout, PostgreSQL de pedidos, cola de eventos y pasarela externa con campos hospedados (el comprador no teclea la tarjeta en el origen del marketplace).
 
 ```mermaid
+%% bw
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#ffffff',
+  'primaryColor': '#ffffff',
+  'primaryTextColor': '#000000',
+  'primaryBorderColor': '#000000',
+  'secondaryColor': '#ffffff',
+  'secondaryTextColor': '#000000',
+  'secondaryBorderColor': '#000000',
+  'tertiaryColor': '#ffffff',
+  'tertiaryTextColor': '#000000',
+  'tertiaryBorderColor': '#000000',
+  'lineColor': '#000000',
+  'textColor': '#000000',
+  'mainBkg': '#ffffff',
+  'nodeBorder': '#000000',
+  'clusterBkg': '#ffffff',
+  'edgeLabelBackground': '#ffffff'
+}}}%%
 flowchart LR
   comprador[Comprador]
   spa[SPA]
@@ -396,6 +415,9 @@ flowchart LR
   api -->|monto y orderId| pagos
   api --> db
   api --> bus
+  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
+  class comprador,spa,api,pagos,db,bus bw
+  linkStyle default stroke:#000000,stroke-width:1.5px
 ```
 
 **Fila STRIDE (T)**: el SPA envía un `amount` distinto al catálogo. Control: Checkout recalcula a partir de `sku` y precios vigentes; la pasarela recibe solo ese monto. Evidencia: test de integración y log de auditoría con `orderId` y `amount`.

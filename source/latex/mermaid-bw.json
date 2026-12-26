@@ -2,7 +2,7 @@
   "theme": "base",
   "themeVariables": {
     "fontFamily": "Calibri, Arial, sans-serif",
-    "fontSize": "16px",
+    "fontSize": "18px",
     "background": "#ffffff",
     "primaryColor": "#ffffff",
     "primaryTextColor": "#000000",
@@ -22,6 +22,12 @@
     "titleColor": "#000000",
     "edgeLabelBackground": "#ffffff",
     "nodeTextColor": "#000000"
+  },
+  "flowchart": {
+    "useMaxWidth": false,
+    "nodeSpacing": 56,
+    "rankSpacing": 64,
+    "padding": 20
   },
   "themeCSS": "svg{background-color:#ffffff!important}.node rect,.node polygon,.node circle,.node ellipse,.node path,.label-container,.cluster rect{fill:#ffffff!important;stroke:#000000!important;stroke-width:1.5px!important}.node .label,.nodeLabel,.label text,span,text{fill:#000000!important}.edgePath .path,.flowchart-link,path.flowchart-link{stroke:#000000!important;stroke-width:1.5px!important}.arrowheadPath,marker path,#arrowhead path,.marker{fill:#000000!important;stroke:#000000!important}.edgeLabel rect{fill:#ffffff!important;stroke:#000000!important}.edgeLabel span,.edgeLabel text{fill:#000000!important}"
 }

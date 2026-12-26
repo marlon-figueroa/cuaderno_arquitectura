@@ -157,6 +157,18 @@ gRPC encaja en llamadas **internas**, de baja latencia, con contrato cerrado: ch
 Trade-off: peor experiencia para partners (herramientas HTTP/JSON, *debugging* en el navegador) y más fricción en el API Gateway clásico. No expongas gRPC como API pública del marketplace salvo que el partner sea un sistema, no un equipo web.
 
 ```mermaid
+%% bw
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#ffffff',
+  'primaryColor': '#ffffff',
+  'primaryTextColor': '#000000',
+  'primaryBorderColor': '#000000',
+  'lineColor': '#000000',
+  'textColor': '#000000',
+  'mainBkg': '#ffffff',
+  'nodeBorder': '#000000',
+  'edgeLabelBackground': '#ffffff'
+}, 'flowchart': {'useMaxWidth': false, 'nodeSpacing': 56, 'rankSpacing': 64}}}%%
 flowchart LR
   spaWeb[SPA Web]
   appMovil[App movil]
@@ -171,6 +183,9 @@ flowchart LR
   bffMovil --> apiGw
   apiGw --> catalogo
   apiGw --> checkout
+  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
+  class spaWeb,appMovil,bffWeb,bffMovil,apiGw,catalogo,checkout bw
+  linkStyle default stroke:#000000,stroke-width:1.5px
 ```
 
 La figura resume una decisión frecuente: **diversidad en el borde, pocos protocolos hacia el dominio**.
@@ -239,6 +254,18 @@ El detalle de identidad, mTLS y secretos se profundiza en el [Capítulo 9](capit
 Un **BFF** es una API pensada para **un tipo de cliente**. El BFF web agrega listados, sesión y fragmentos de CMS. El BFF móvil recorta payloads y usa *push*. El BFF de partners no existe como “página”: es un producto de API con *scopes* y webhooks.
 
 ```mermaid
+%% bw
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#ffffff',
+  'primaryColor': '#ffffff',
+  'primaryTextColor': '#000000',
+  'primaryBorderColor': '#000000',
+  'lineColor': '#000000',
+  'textColor': '#000000',
+  'mainBkg': '#ffffff',
+  'nodeBorder': '#000000',
+  'edgeLabelBackground': '#ffffff'
+}, 'flowchart': {'useMaxWidth': false, 'nodeSpacing': 70, 'rankSpacing': 70}}}%%
 flowchart TB
   spa[SPA Web]
   movil[App movil]
@@ -253,6 +280,9 @@ flowchart TB
   partner --> gw
   gw --> cat
   gw --> chk
+  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
+  class spa,movil,partner,bffWeb,bffMovil,gw,cat,chk bw
+  linkStyle default stroke:#000000,stroke-width:1.5px
 ```
 
 Sin BFF, la SPA acaba haciendo ocho *round-trips* o el catálogo acaba con un DTO “para la home” que no sirve a nadie más. El anti-patrón simétrico es un único “BFF dios” que conoce todas las pantallas de todos los canales.
