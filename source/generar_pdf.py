@@ -516,7 +516,10 @@ def render_mermaid_blocks(
                 rel = png_file.relative_to(project_dir).as_posix()
             except ValueError:
                 rel = png_file.as_posix()
-            pieces.append(f"\n![{f'Diagrama {index}'}]({rel})\n")
+            pieces.append(
+                "\n```{=latex}\n\\par\\penalty-200\n```\n"
+                f"![{f'Diagrama {index}'}]({rel})\n"
+            )
         last = match.end()
 
     pieces.append(text[last:])

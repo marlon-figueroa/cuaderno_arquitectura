@@ -12,6 +12,16 @@
 \usepackage{tikz}
 \usepackage{eso-pic}
 
+\makeatletter
+\newcommand*\cuadernoBounded[1]{%
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{0.42\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi
+}
 \AtBeginDocument{%
   \hypersetup{%
     linkcolor=cuadernoH2,%
@@ -19,7 +29,9 @@
     citecolor=cuadernoH2,%
     pdftitle={Cuadernillo de Arquitectura de Software},%
   }%
+  \@ifundefined{pandocbounded}{}{\let\pandocbounded\cuadernoBounded}%
 }
+\makeatother
 
 \usepackage{enumitem}
 \setlist{nosep}

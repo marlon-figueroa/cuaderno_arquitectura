@@ -260,12 +260,18 @@ En un monolito modular el outbox puede ser una tabla por módulo (`payments.outb
 
 Una **saga** es una secuencia de transacciones locales con **compensaciones**, no un 2PC distribuido. Dos estilos:
 
-| | **Orquestación** | **Coreografía** |
-|--|------------------|-----------------|
-| Quién coordina | Un proceso `CheckoutSaga` (o el módulo checkout) manda comandos | Cada servicio reacciona a eventos |
+| Criterio | Orquestación | Coreografía |
+|:---------|:-------------|:------------|
+| Coordinación | Un proceso `CheckoutSaga` (o checkout) envía comandos | Cada servicio reacciona a eventos |
 | Visibilidad | Un lugar para ver el estado de la saga | Hay que correlacionar trazas |
-| Acoplamiento | El orquestador conoce los pasos | Los servicios conocen eventos ajenos si el contrato es pobre |
-| Encaje en el marketplace | Checkout: cobro, stock, envío inicial | `OrderPaid` → envíos y comisiones en paralelo |
+| Acoplamiento | El orquestador conoce los pasos | Servicios acoplados a eventos ajenos si el contrato es pobre |
+| Encaje | Checkout: cobro, stock, envío inicial | `OrderPaid` a envíos y comisiones en paralelo |
+
+: Orquestación frente a coreografía {tbl-colwidths="[20,40,40]"}
+
+```{=latex}
+\clearpage
+```
 
 ```mermaid
 sequenceDiagram
@@ -305,11 +311,13 @@ El Capítulo 1 introdujo el **Circuit Breaker**: cerrado (tráfico normal), abie
 Los eventos **no sustituyen** al breaker. El cobro sigue siendo síncrono respecto al comprador. Si la pasarela está en 500, reintentar en bucle desde checkout tumba el thread pool y, peor, duplica cargos si no hay idempotencia. El breaker **abre**, el usuario recibe un error controlado o una espera, y el on-call de pagos ve la métrica. Los consumidores asíncronos tienen otra palanca: **dejar de consumir** (pausa de offset) o mandar a DLQ; eso no es un breaker, es backpressure.
 
 | Pieza | Qué envuelve el breaker | Qué no |
-|-------|-------------------------|--------|
-| API checkout → pasarela | Timeout, umbral de fallos, fail-fast | El worker de correo |
-| API → inventario legacy | Códigos 5xx, latencia p95 | Lectura de caché `stock_snapshots` |
-| Envíos → API del transportista | Timeouts; semiabierto de madrugada | El append al log interno |
-| Consumidor de `OrderPaid` | Opcional hacia **su** dependencia síncrona | El poll del log (ahí: retry/DLQ) |
+|:------|:------------------------|:-------|
+| Checkout → pasarela | Timeout, umbral de fallos, fail-fast | El worker de correo |
+| Checkout → legado | Códigos 5xx, latencia p95 | Caché `stock_snapshots` |
+| Envíos → transportista | Timeouts; semiabierto de madrugada | Append al log interno |
+| Consumidor `OrderPaid` | Opcional hacia su dependencia síncrona | Poll del log (retry/DLQ) |
+
+: Dónde sí y dónde no el Circuit Breaker {tbl-colwidths="[28,40,32]"}
 
 Parámetros que debes escribir en la ADR, no copiar de un tutorial: timeout menor que el del cliente HTTP del comprador; umbral de fallos en una ventana; tiempo en abierto; máximo de pruebas en semiabierto. Combina con **bulkhead**: un pool de conexiones para la pasarela distinto del de catálogo, para que un legado lento no se coma los hilos del listado.
 
