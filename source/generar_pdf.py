@@ -223,7 +223,7 @@ def merge_chapters(
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     pub_date = date or datetime.now().strftime("%Y-%m-%d")
-    author_line = author or "Equipo de Arquitectura"
+    author_line = author or "Ing. Marlon Ernesto Figueroa Fuentes"
 
     with MASTER_MD.open("w", encoding="utf-8") as out:
         out.write(

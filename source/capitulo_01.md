@@ -45,13 +45,7 @@ Las decisiones arquitectónicas son caras de deshacer porque afectan contratos e
 
 ### Analogía: cimentación, estructura y fachada
 
-```mermaid
-flowchart BT
-  cimentacion["Cimentacion: arquitectura y decisiones clave"]
-  esqueleto["Esqueleto: diseno de modulos y componentes"]
-  fachada["Fachada: implementacion, UI y scripts"]
-  cimentacion --> esqueleto --> fachada
-```
+![Figura 1 — Tres capas apiladas: la fachada (implementación) descansa sobre el esqueleto (diseño), que a su vez se apoya en la cimentación (decisiones arquitectónicas).](imagenes/fig01_capas_arquitectura.svg)
 
 Cambiar la fachada (refactor local) es habitual. Mover una pared (rediseñar un módulo) es posible con esfuerzo. Cambiar la cimentación (por ejemplo, de monolito a microservicios sin plan) puede equivaler a reconstruir.
 
@@ -76,15 +70,7 @@ Un mismo sistema se describe de varias maneras según la pregunta. Las **vistas*
 
 No hace falta documentar todo a la vez. Para un cuaderno o un proyecto pequeño, suele bastar con **contexto + contenedores + decisiones clave**.
 
-```mermaid
-flowchart TB
-  subgraph vistas [Vistas del mismo sistema]
-    modulos["Modulos: dependencias entre paquetes"]
-    cc["Componentes y conectores: APIs y colas"]
-    despliegue["Despliegue: nodos, regiones, datos"]
-  end
-  modulos --- cc --- despliegue
-```
+![Figura 2 — Tres vistas del mismo sistema: módulos (estructura de código), componentes y conectores (comportamiento e integración) y despliegue (dónde corre cada pieza).](imagenes/fig02_vistas_arquitectura.svg)
 
 ### Introducción al modelo C4
 

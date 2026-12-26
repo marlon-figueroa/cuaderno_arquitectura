@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 240" role="img" aria-labelledby="title desc">
+  <title id="title">Cimentacion, estructura y fachada</title>
+  <desc id="desc">Tres capas apiladas: fachada (implementacion), esqueleto (diseno), cimentacion (arquitectura)</desc>
+  <defs>
+    <style>
+      .layer { stroke: #2c3e50; stroke-width: 2; }
+      .label { font-family: Calibri, Arial, sans-serif; font-size: 14px; fill: #2c3e50; }
+      .hint { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
+    </style>
+  </defs>
+  <!-- Fachada (arriba) -->
+  <rect class="layer" x="40" y="16" width="340" height="56" rx="4" fill="#e8f6f3" stroke="#16a085"/>
+  <text class="label" x="210" y="40" text-anchor="middle" font-weight="bold">Fachada</text>
+  <text class="hint" x="210" y="58" text-anchor="middle">Implementacion: codigo, UI, scripts</text>
+  <!-- Esqueleto -->
+  <rect class="layer" x="40" y="88" width="340" height="56" rx="4" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="label" x="210" y="112" text-anchor="middle" font-weight="bold">Esqueleto</text>
+  <text class="hint" x="210" y="130" text-anchor="middle">Diseno de modulos y componentes</text>
+  <!-- Cimentacion -->
+  <rect class="layer" x="40" y="160" width="340" height="56" rx="4" fill="#eaecee" stroke="#2c3e50"/>
+  <text class="label" x="210" y="184" text-anchor="middle" font-weight="bold">Cimentacion</text>
+  <text class="hint" x="210" y="202" text-anchor="middle">Arquitectura: decisiones clave y estructuras</text>
+  <!-- Apoyo visual -->
+  <path d="M 210 72 L 210 88" stroke="#7f8c8d" stroke-width="2" marker-end="none"/>
+  <path d="M 210 144 L 210 160" stroke="#7f8c8d" stroke-width="2"/>
+  <text class="hint" x="368" y="50" text-anchor="end">coste bajo</text>
+  <text class="hint" x="368" y="122" text-anchor="end">coste medio</text>
+  <text class="hint" x="368" y="194" text-anchor="end">coste alto</text>
+</svg>

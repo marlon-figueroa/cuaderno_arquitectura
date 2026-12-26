@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 340" role="img" aria-labelledby="title desc">
+  <title id="title">Vistas del mismo sistema</title>
+  <desc id="desc">Tres vistas arquitectonicas proyectadas sobre un mismo sistema central</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6d7e"/>
+    </marker>
+    <style>
+      .layerTitle { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #555; }
+      .boxTitle { font-family: Calibri, Arial, sans-serif; font-size: 13px; font-weight: bold; fill: #2c3e50; }
+      .boxSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
+      .centerTitle { font-family: Calibri, Arial, sans-serif; font-size: 15px; font-weight: bold; fill: #ffffff; }
+      .centerSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #ecf0f1; }
+      .connector { fill: none; stroke: #5d6d7e; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <text class="layerTitle" x="250" y="22" text-anchor="middle">
+    Tres proyecciones coherentes del mismo sistema
+  </text>
+
+  <!-- Vista modulos (arriba izquierda) -->
+  <rect x="35" y="40" width="165" height="78" rx="6" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="117" y="66" text-anchor="middle">Vista de modulos</text>
+  <text class="boxSub" x="117" y="84" text-anchor="middle">Paquetes, bounded contexts</text>
+  <text class="boxSub" x="117" y="100" text-anchor="middle">Quien depende de quien</text>
+
+  <!-- Vista despliegue (arriba derecha) -->
+  <rect x="300" y="40" width="165" height="78" rx="6" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="382" y="66" text-anchor="middle">Vista de despliegue</text>
+  <text class="boxSub" x="382" y="84" text-anchor="middle">Nodos, regiones, datos</text>
+  <text class="boxSub" x="382" y="100" text-anchor="middle">Donde corre cada pieza</text>
+
+  <!-- Sistema central -->
+  <rect x="195" y="148" width="110" height="92" rx="6" fill="#2c3e50" stroke="#1a252f" stroke-width="2"/>
+  <text class="centerTitle" x="250" y="178" text-anchor="middle">Mismo</text>
+  <text class="centerTitle" x="250" y="198" text-anchor="middle">sistema</text>
+  <text class="centerSub" x="250" y="222" text-anchor="middle">Una realidad,</text>
+  <text class="centerSub" x="250" y="236" text-anchor="middle">varias vistas</text>
+
+  <!-- Componentes y conectores (abajo centro) -->
+  <rect x="167" y="262" width="166" height="58" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="250" y="286" text-anchor="middle">Componentes y conectores</text>
+  <text class="boxSub" x="250" y="304" text-anchor="middle">APIs, colas, flujo de trabajo</text>
+
+  <!-- Conectores ortogonales (encima, en canales libres) -->
+  <!-- Modulos: borde inferior centro (117,118) -> canal -> borde superior izquierdo del centro -->
+  <path class="connector" d="M 117 118 L 117 132 L 228 132 L 228 148" marker-end="url(#arrow)"/>
+  <!-- Despliegue: borde inferior centro (382,118) -> canal -> borde superior derecho del centro -->
+  <path class="connector" d="M 382 118 L 382 132 L 272 132 L 272 148" marker-end="url(#arrow)"/>
+  <!-- C&amp;C: borde superior centro (250,262) -> borde inferior del centro (250,240) -->
+  <path class="connector" d="M 250 262 L 250 240" marker-end="url(#arrow)"/>
+</svg>

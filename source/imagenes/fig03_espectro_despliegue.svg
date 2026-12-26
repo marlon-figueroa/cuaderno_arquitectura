@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 280" role="img" aria-labelledby="title desc">
+  <title id="title">Espectro de despliegue</title>
+  <desc id="desc">Tres estilos: monolito, monolito modular y microservicios, de un despliegue a varios</desc>
+  <defs>
+    <style>
+      .box { stroke-width: 2; }
+      .label { font-family: Calibri, Arial, sans-serif; font-size: 13px; fill: #2c3e50; }
+      .hint { font-family: Calibri, Arial, sans-serif; font-size: 10px; fill: #555; }
+      .title { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #2c3e50; font-weight: bold; }
+    </style>
+  </defs>
+  <!-- Monolito -->
+  <rect class="box" x="16" y="36" width="156" height="196" rx="6" fill="#eaecee" stroke="#2c3e50"/>
+  <text class="title" x="94" y="58" text-anchor="middle">Monolito</text>
+  <rect x="32" y="72" width="124" height="112" rx="3" fill="#fff" stroke="#2c3e50" stroke-width="1.5"/>
+  <text class="hint" x="94" y="100" text-anchor="middle">catalogo + pedidos</text>
+  <text class="hint" x="94" y="116" text-anchor="middle">pagos + envio</text>
+  <text class="hint" x="94" y="132" text-anchor="middle">en un solo proceso</text>
+  <text class="hint" x="94" y="164" text-anchor="middle">una base de datos</text>
+  <text class="label" x="94" y="208" text-anchor="middle">1 despliegue</text>
+  <!-- Modular -->
+  <rect class="box" x="192" y="36" width="156" height="196" rx="6" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="title" x="270" y="58" text-anchor="middle">Monolito modular</text>
+  <rect x="208" y="72" width="124" height="28" rx="3" fill="#fff" stroke="#2980b9" stroke-width="1.5"/>
+  <text class="hint" x="270" y="90" text-anchor="middle">catalogo</text>
+  <rect x="208" y="106" width="124" height="28" rx="3" fill="#fff" stroke="#2980b9" stroke-width="1.5"/>
+  <text class="hint" x="270" y="124" text-anchor="middle">pedidos</text>
+  <rect x="208" y="140" width="124" height="28" rx="3" fill="#fff" stroke="#2980b9" stroke-width="1.5"/>
+  <text class="hint" x="270" y="158" text-anchor="middle">pagos / envio</text>
+  <text class="label" x="270" y="208" text-anchor="middle">1 despliegue, N limites</text>
+  <!-- Microservicios -->
+  <rect class="box" x="368" y="36" width="156" height="196" rx="6" fill="#e8f6f3" stroke="#16a085"/>
+  <text class="title" x="446" y="58" text-anchor="middle">Microservicios</text>
+  <rect x="384" y="72" width="124" height="28" rx="3" fill="#fff" stroke="#16a085" stroke-width="1.5"/>
+  <text class="hint" x="446" y="90" text-anchor="middle">svc catalogo</text>
+  <rect x="384" y="106" width="124" height="28" rx="3" fill="#fff" stroke="#16a085" stroke-width="1.5"/>
+  <text class="hint" x="446" y="124" text-anchor="middle">svc pedidos</text>
+  <rect x="384" y="140" width="124" height="28" rx="3" fill="#fff" stroke="#16a085" stroke-width="1.5"/>
+  <text class="hint" x="446" y="158" text-anchor="middle">svc pagos</text>
+  <text class="label" x="446" y="208" text-anchor="middle">N despliegues</text>
+  <text class="hint" x="270" y="258" text-anchor="middle">mismo producto, distinto coste operativo y de coordinacion</text>
+</svg>

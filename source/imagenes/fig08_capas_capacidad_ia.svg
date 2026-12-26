@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 280" role="img" aria-labelledby="title desc">
+  <title id="title">Capas de una capacidad de IA</title>
+  <desc id="desc">Cuatro capas apiladas: experiencia, orquestacion, modelos e inferencia, datos y evaluacion</desc>
+  <defs>
+    <style>
+      .layer { stroke-width: 2; }
+      .label { font-family: Calibri, Arial, sans-serif; font-size: 14px; fill: #2c3e50; }
+      .hint { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
+    </style>
+  </defs>
+
+  <rect class="layer" x="40" y="16" width="380" height="52" rx="4" fill="#e8f6f3" stroke="#16a085"/>
+  <text class="label" x="230" y="38" text-anchor="middle" font-weight="bold">Experiencia</text>
+  <text class="hint" x="230" y="56" text-anchor="middle">Busqueda, soporte, humano en el bucle</text>
+
+  <rect class="layer" x="40" y="80" width="380" height="52" rx="4" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="label" x="230" y="102" text-anchor="middle" font-weight="bold">Orquestacion</text>
+  <text class="hint" x="230" y="120" text-anchor="middle">RAG, agentes, herramientas, politicas</text>
+
+  <rect class="layer" x="40" y="144" width="380" height="52" rx="4" fill="#d4e6f1" stroke="#2980b9"/>
+  <text class="label" x="230" y="166" text-anchor="middle" font-weight="bold">Modelos e inferencia</text>
+  <text class="hint" x="230" y="184" text-anchor="middle">Batch u online, propios o de proveedor</text>
+
+  <rect class="layer" x="40" y="208" width="380" height="52" rx="4" fill="#eaecee" stroke="#2c3e50"/>
+  <text class="label" x="230" y="230" text-anchor="middle" font-weight="bold">Datos y evaluacion</text>
+  <text class="hint" x="230" y="248" text-anchor="middle">Corpus, metricas, trazas, coste, deriva</text>
+</svg>
