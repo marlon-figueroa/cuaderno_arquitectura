@@ -1,0 +1,54 @@
+% Encabezado LuaLaTeX para Pandoc — alineado con styles.css del cuaderno
+% Idioma, fontspec y polyglossia los configura Pandoc desde metadata.yaml (lang: es).
+% No cargar polyglossia/babel aquí: provoca "\textspanish already defined".
+
+\usepackage{xcolor}
+\definecolor{cuadernoH1}{HTML}{2C3E50}
+\definecolor{cuadernoH2}{HTML}{2980B9}
+\definecolor{cuadernoAccent}{HTML}{16A085}
+
+\AtBeginDocument{%
+  \hypersetup{%
+    linkcolor=cuadernoH2,%
+    urlcolor=cuadernoAccent,%
+    citecolor=cuadernoH2,%
+    pdftitle={Cuadernillo de Arquitectura de Software},%
+  }%
+}
+
+\usepackage{enumitem}
+\setlist{nosep}
+
+\usepackage{titlesec}
+\titleformat{\section}
+  {\color{cuadernoH1}\LARGE\bfseries}{}{0em}{}[\textcolor{cuadernoAccent}{\titlerule[0.8pt]}]
+\titleformat{\subsection}
+  {\color{cuadernoH2}\Large\bfseries}{}{0em}{}
+\titleformat{\subsubsection}
+  {\color{cuadernoH2}\large\bfseries}{}{0em}{}
+
+\usepackage{listings}
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{cuadernoAccent},
+  columns=fullflexible,
+  keepspaces=true,
+}
+
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+\AtEndPreamble{%
+  \IfFontExistsTF{Calibri}{%
+    \setmainfont{Calibri}%
+  }{%
+    \setmainfont{Latin Modern Roman}%
+  }%
+  \IfFontExistsTF{Consolas}{%
+    \setmonofont{Consolas}[Scale=0.9]%
+  }{%
+    \setmonofont{Latin Modern Mono}[Scale=0.9]%
+  }%
+}

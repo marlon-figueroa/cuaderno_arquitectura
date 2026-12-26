@@ -8,7 +8,8 @@ Configuración base:
 - Color primario: #2c3e50 (azul oscuro profesional)
 - Acentos: #16a085 (turquesa tech)
 
-Aplica a: PDF generado con lualatex vía Pandoc
+Aplica principalmente a: HTML (--format html en generar_pdf.py).
+El PDF vía LuaLaTeX usa tipografía LaTeX, no esta hoja de estilos.
 */
 
 /* --- Reset básico --- */

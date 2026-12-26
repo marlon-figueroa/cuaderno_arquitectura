@@ -1,4 +1,9 @@
-﻿# Cap. 1: Introducción a la arquitectura de software y principios de diseño
+---
+chapter: 1
+part: fundamentos
+---
+
+# Cap. 1: Introducción a la arquitectura de software y principios de diseño
 
 ---
 
@@ -112,6 +117,4 @@ half_open_max_calls: 3
 
 ---
 
-**Siguiente:** [Capítulo 2](../docs/capitulo_02.md) - Decisiones arquitectónicas, contexto y gobierno
-
-*Generado con Pandoc v2.19+*
+**Siguiente:** [Capítulo 2](capitulo_02.md) — Decisiones arquitectónicas, contexto, trade-offs y gobierno

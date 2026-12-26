@@ -1,15 +1,27 @@
-# Dependencias para generar el PDF con Pandoc + Python
+# Dependencias para generar el Cuadernillo de Arquitectura
 
-Requisitos básicos del sistema:
-- Python 3.8+ instalado y en PATH
-- Pandoc instalado (vía chocolatey): choco install pandoc
+## Sistema (obligatorio)
+- Python 3.8+
+- Pandoc 2.19+
+  - macOS:   brew install pandoc
+  - Windows: choco install pandoc
+  - Linux:   sudo apt install pandoc
 
-Paquetes Python a instalar:
-pip install jinja2 reportlab
+## Sistema (solo salida PDF — LuaLaTeX)
+- Motor: LuaLaTeX (incluido en MacTeX, TeX Live, BasicTeX, MiKTeX)
+- Plantilla del proyecto: `latex/cuaderno_header.tex` (vía `generar_pdf.py`)
+- macOS rápido: `./latex/instalar_latex_macos.sh` (BasicTeX + paquetes)
+- macOS completo: `brew install --cask mactex-no-gui`
+- Linux: `sudo apt install texlive-luatex texlive-lang-spanish texlive-latex-extra`
 
-Opcional (si quieres generar también HTML):
-pip install python-markdown
+## Python
+No se requieren paquetes pip para el script actual (generar_pdf.py).
 
-Verificación de instalación:
-python -c "import reportlab, jinja2; print('✓ Dependencias OK')"
+Opcional (futuro post-procesado o plantillas):
+- jinja2
+- reportlab
+- PyPDF2
 
+## Verificación rápida
+pandoc --version
+python3 generar_pdf.py --format html

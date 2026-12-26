@@ -1,16 +1,22 @@
-# Metadatos del Cuadernillo de Arquitectura de Software
-# Este archivo se usa con --metadata-file en Pandoc
-
+# Metadatos Pandoc (--metadata-file)
 title: Cuadernillo de Arquitectura de Software
 subtitle: Guía práctica para arquitectos y desarrolladores
 author: Equipo de Arquitectura
-date: 
-  - "2026"  # año actual
-lang: es-ES
-editorial-settings:
-  color: azul-tech
-  margin: 2.5cm
-  font-family: Calibri
+date: "2026-12-25"
+lang: es
+toc-title: Índice del documento
+toc-depth: 3
+number-sections: true
+
+# PDF (LuaLaTeX vía generar_pdf.py)
+documentclass: article
+papersize: a4
+fontsize: 11pt
+pdf-engine: lualatex
+geometry:
+  - margin=2.5cm
+colorlinks: true
+# include-in-header: lo añade generar_pdf.py (--include-in-header=latex/cuaderno_header.tex)
 
 keywords:
   - arquitectura-de-sistemas
@@ -24,22 +30,14 @@ keywords:
   - modernización
   - patrones-de-diseño
 
-description: "Documento técnico sobre principios de arquitectura de software, desde fundamentos hasta prácticas modernas en IA, seguridad y operaciones cloud-native."
+description: >
+  Documento técnico sobre principios de arquitectura de software, desde
+  fundamentos hasta prácticas modernas en IA, seguridad y operaciones cloud-native.
 
 license: CC-BY-4.0
-generated-with: 
-  - Pandoc (v2.19+)
-  - Python script generar_pdf.py
-  - Estilos CSS personalizados
 
-toc-title: "Índice del Documento"
-toc-depth: 3
-number-sections: true
-include-in-header: null
-reference-documents: []
-cite-as-is: false
-main-title: "Cuadernillo de Arquitectura de Software"
-subtitle-meta: ""
-author-meta: 
-  - name: "Equipo de Arquitectura"
-    affiliations: []
+# Preferencias editoriales (HTML vía styles.css; PDF requiere plantilla LaTeX)
+editorial-settings:
+  color: azul-tech
+  margin: 2.5cm
+  font-family: Calibri

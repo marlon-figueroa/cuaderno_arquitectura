@@ -28,51 +28,26 @@
 ---
 ## Notas de implementación Pandoc+Python
 
-**Capítulos:** Guardar cada capítulo como `capitulo_01.md`, `capitulo_02.md`, etc.  
-**Metadatos:** Usar YAML en el encabezado (autor, fecha, copyright)  
-**Imágenes:** Rellenar `./imagenes` con rutas relativas a los archivos `.md`  
-**CSS:** Definir estilos globales en `metadata.yaml` o `styles.css`  
-**Portadas:** Añadir una página por capítulo antes de su contenido usando `\---\n` para breaks
+**Raíz del proyecto:** `source/` (capítulos, build, script de generación).  
+**Capítulos:** `source/capitulo_01.md` … `source/capitulo_12.md`  
+**Metadatos:** `source/metadata.yaml` y front matter YAML opcional en cada capítulo  
+**Imágenes:** `source/imagenes/` con rutas relativas desde cada `.md`  
+**CSS:** `source/styles.css` (salida HTML)  
+**PDF / LuaLaTeX:** `source/latex/cuaderno_header.tex` + `python3 generar_pdf.py --format pdf`  
+**Instalación TeX (macOS):** `source/latex/instalar_latex_macos.sh`  
+**Maestro:** `source/build/maestro.md` generado por el script  
+**Saltos de página (PDF):** bloques `{=latex}` con `\newpage` entre capítulos  
 
-## Script Python sugerido:
+## Script Python (implementado en source/generar_pdf.py):
 
 ```python
-# generar_pdf.py
-from pathlib import Path, Glob
-import subprocess, yaml
-
-def main():
-    docs = Path("docs")
-    chapters = sorted(docs.glob("capitulo_*.md"))
-    
-    # Unir todo con portadas individuales
-    output = "capitulo_01.md"
-    for ch in chapters:
-        content = ch.read_text()
-        
-        # Añadir portada automática antes de cada capítulo
-        title = ch.stem.replace("capitulo_", "").replace(".md", "")
-        cover = f"""
-# Cuadernillo de Arquitectura de Software
-        
-## {title}
-
----
-"""
-        output.write_text(cover + content)
-    
-    # Generar PDF con Pandoc
-    subprocess.run([
-        "pandoc", str(output), 
-        "-o", "Cuaderno_Arquitectura.pdf",
-        "--css=styles.css",  # o un estilo inline en el markdown
-        "--metadata-file=metadata.yaml"
-    ])
-
-if __name__ == "__main__":
-    main()
+# Ejecutar desde source/
+#   python3 generar_pdf.py --format html
+#   python3 generar_pdf.py --format pdf
 ```
 
 ## Dependencias:
 
-`pandoc`, `PyPDF2/reportlab`, `python-docx` (si se añaden elementos), `jinja2` (plantillas CSS dinámicas)
+- **Obligatorio:** Pandoc 2.19+
+- **PDF:** distribución TeX con `lualatex`
+- **Opcional (futuro):** PyPDF2, reportlab, jinja2 — ver `source/dependencias.txt`
