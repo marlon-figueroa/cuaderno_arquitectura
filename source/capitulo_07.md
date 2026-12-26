@@ -21,7 +21,7 @@ Al terminar este capítulo deberías poder:
 
 El Capítulo 6 dejó el sistema en **contenedores orquestados**: unidades desplegables con CPU, memoria y red que el equipo sigue dimensionando. **Serverless** no elimina servidores; cambia **quién los opera** y **cuándo se paga**. El proveedor provisiona, parchea, escala y retira capacidad. El equipo declara un *handler*, un evento y unos límites. La unidad económica deja de ser “una VM encendida 24/7” y pasa a ser “una invocación que duró 180 ms con 512 MB”.
 
-Esa frase es atractiva y peligrosa. Atractiva porque el marketplace B2C tiene picos (rebajas, un influencer, un fallo de stock viral) y valles (madrugada entre semana). Peligrosa porque “no hay servidor” no significa “no hay arquitectura”: hay contratos de evento, timeouts, idempotencia, identidad, observabilidad y un techo de concurrencia que, si se ignora, se convierte en un denegación de servicio autoinfligida.
+Esa frase es atractiva y peligrosa. Atractiva porque el marketplace B2C tiene picos (rebajas, un influencer, un fallo de stock viral) y valles (madrugada entre semana). Peligrosa porque “no hay servidor” no significa “no hay arquitectura”: hay contratos de evento, timeouts, idempotencia, identidad, observabilidad y un techo de concurrencia que, si se ignora, se convierte en una denegación de servicio autoinfligida.
 
 ### Tres lecturas del término
 
@@ -35,17 +35,13 @@ En la práctica profesional, “serverless” se usa para tres cosas distintas. 
 
 FaaS y BaaS suelen ir juntos. Un checkout puede autenticar con un BaaS de identidad, ejecutar una función que reserva stock y dejar el motor de precios en un servicio contenedorizado. La arquitectura no es “todo Lambda” ni “todo Kubernetes”: es un **espectro de ejecución** con tres zonas de latencia y de estado.
 
-![Figura 7 — Tres zonas de computo para una peticion del marketplace: borde (CDN y funciones), region (FaaS y contenedores) y origen de datos.](imagenes/fig07_espectro_ejecucion.svg)
+![Figura 7 — Tres zonas de cómputo para una petición del marketplace: borde (CDN y funciones), región (FaaS y contenedores) y origen de datos.](imagenes/fig07_espectro_ejecucion.svg)
 
-### Responsabilidad compartida, otra vez
+### Responsabilidad y relación con estilos anteriores
 
-En IaaS el equipo parchea el sistema operativo. En contenedores parchea la imagen y el *chart*. En FaaS parchea el **código, las dependencias del *handler* y la configuración de eventos**. El proveedor parchea el hipervisor, el runtime base y la red del *control plane*. Eso no transfiere la seguridad de la aplicación: una función con una clave de pasarela en texto plano es un incidente igual de grave que el mismo secreto en un pod.
+En FaaS el equipo parchea el **código, las dependencias del *handler* y los eventos**; el proveedor, el runtime y el *control plane*. Una clave de pasarela en texto plano sigue siendo un incidente. Lo que cambia es el **coste de no hacer nada**: el contenedor ocioso cobra réplicas; la función ociosa, en el modelo puro, cobra cero. Por eso serverless encaja en trabajo *spiky* y, a carga alta y estable, el contenedor suele ganar en euros y en control.
 
-Lo que sí cambia es el **coste de no hacer nada**. Un contenedor ocioso consume réplicas mínimas. Una función ociosa, en el modelo puro, cuesta cero. Esa asimetría explica por qué serverless encaja en trabajo *spiky* y por qué, a carga alta y estable, el contenedor suele ganar en euros y en control.
-
-### Relación con estilos anteriores
-
-Serverless no es un estilo rival de los microservicios ni de los eventos: es un **modelo de despliegue y de facturación** que se apoya en ambos. El Capítulo 3 habló de límites de servicio; el 4, de productores y consumidores; el 5, de APIs. Aquí la pregunta es: *¿ese límite se materializa como función, como contenedor o como lógica en un punto de presencia?* El resto del capítulo da criterios, no una moda.
+Serverless no rivaliza con microservicios ni con eventos: es un **modelo de despliegue y de facturación**. El Capítulo 3 fijó límites de servicio; el 4, productores y consumidores; el 5, APIs. Aquí la pregunta es si ese límite se materializa como función, contenedor o lógica en un punto de presencia.
 
 ## 2. FaaS y BaaS: invocación, cold start, límites y coste
 
@@ -69,17 +65,7 @@ stateDiagram-v2
 
 El **cold start** no es un bug: es el precio de escalar a cero. Duele cuando el p99 de una API síncrona (búsqueda, precio, checkout) incluye el arranque. Duele menos en un webhook asíncrono o en un *cron* de conciliación.
 
-Tácticas habituales, con su coste:
-
-| Táctica | Qué mejora | Qué empeora |
-|---------|------------|-------------|
-| Reducir el paquete y las importaciones en el *handler* | Init más corto | Disciplina de dependencias |
-| Runtime ligero (por ejemplo JavaScript o Go frente a JVM fría) | Arranque | Ecosistema y bibliotecas del equipo |
-| *Provisioned concurrency* / instancias mínimas calientes | p99 estable | Dejas de pagar solo por uso; te acercas al modelo de contenedor |
-| Mover el camino crítico a contenedor y dejar FaaS para eventos | UX predecible | Dos runtimes que operar |
-| Ejecutar en el borde (sección 3) | Latencia de red y a menudo arranque | Estado y APIs disponibles en el PoP |
-
-En el marketplace, un cold start de 1,2 s en “añadir al carrito” es inaceptable. El mismo 1,2 s en “generar miniatura de la foto que acaba de subir el vendedor” es irrelevante: el vendedor espera un *job*, no un clic.
+Tácticas, cada una con coste: paquete e importaciones mínimas; runtime ligero (a menudo a costa del ecosistema); *provisioned concurrency* (dejas el pago puro por uso); sacar el camino síncrono a contenedor; lógica breve en el borde (sección 3). Un cold start de 1,2 s en “añadir al carrito” es inaceptable; el mismo 1,2 s al generar la miniatura que sube el vendedor es irrelevante.
 
 ### Límites que son arquitectura, no letra pequeña
 
@@ -89,8 +75,7 @@ Los proveedores publican techos. Tratarlos como detalle de operaciones es un err
 - **Memoria**: de 128 MB a varios GB. Más memoria suele dar más CPU. Subdimensionar produce timeouts opacos; sobredimensionar infla el coste por GB-segundo.
 - **Tamaño de payload** síncrono: pocos MB. Un CSV de catálogo de 80 MB no entra por la pasarela de funciones; entra por almacenamiento de objetos y un evento de “objeto creado”.
 - **Concurrencia**: un número de ejecuciones simultáneas por cuenta, región y a veces por función. Un flash sale puede chocar con el techo y devolver 429. El techo hay que **reservarlo** para el checkout y dejar el redimensionado de imágenes en una cola con concurrencia acotada.
-- **Disco efímero** (`/tmp`): no es un disco de producto. Un zip de fotos puede caber; un índice de búsqueda no.
-- **Conexiones salientes**: abrir un pool de PostgreSQL por invocación agota el `max_connections` del origen. El patrón correcto es un proxy de conexiones o un API de datos, no mil funciones hablando SQL a pelo.
+- **Disco efímero** (`/tmp`) y **conexiones**: `/tmp` no es disco de producto; un pool de PostgreSQL por invocación agota el `max_connections`. Usa proxy de conexiones o una API de datos.
 
 ```typescript
 // Handler de webhook: corto, idempotente, sin pool propio a la BD de pedidos
@@ -118,28 +103,11 @@ Ejemplo de orden de magnitud para el marketplace. Webhook de pago: 2 millones de
 - En tarifas públicas habituales de hiperescalador, esa línea es barata frente a una réplica de contenedor 24/7.
 - Si la misma función hace un `sleep` de 8 s esperando a un SOAP legacy, el GB-segundo se dispara ×40 y además ocupas concurrencia. Ahí serverless se vuelve caro **y** frágil.
 
-Comparación honesta con contenedor:
-
-| Escenario | Serverless (FaaS) | Contenedor siempre encendido |
-|-----------|-------------------|------------------------------|
-| 200 req/día, picos a 2 000 | Gana FaaS (casi todo el mes a cero) | Pagas el mínimo de réplicas |
-| 3 000 req/s estables 14 h al día | El GB-segundo y el gateway superan a 2–3 réplicas reservadas | Gana el contenedor, sobre todo con *savings plans* |
-| Cola de imágenes, 0 a 50 000/hora | FaaS o contenedor que escala a cero | Un Deployment con HPA también sirve; el criterio es el ecosistema de colas |
-
-El coste oculto no está en la línea de factura: está en **observabilidad** (millones de trazas), en **reintentos** que duplican invocaciones, y en el tiempo de ingeniería para pelearse con límites. Una función “gratis” que el equipo no puede depurar es cara.
+A 200 req/día con picos, FaaS gana (casi todo el mes a cero). A 3 000 req/s estables 14 h, el GB-segundo y el gateway suelen perder frente a 2–3 réplicas reservadas. En una cola de imágenes 0–50 000/h ambos sirven; el criterio es el ecosistema de colas. El coste oculto está en **trazas**, **reintentos** que duplican invocaciones y tiempo de ingeniería. Una función “gratis” que nadie puede depurar es cara.
 
 ### BaaS: velocidad con forma de producto
 
-BaaS cubre capacidades transversales que no son el diferenciador del marketplace: autenticación, almacenamiento de objetos, notificaciones push, a veces una base documental con reglas. Encaja cuando el equipo acepta el **modelo de datos y el IAM del proveedor** a cambio de semanas de entrega.
-
-Riesgos que hay que escribir en la ADR, no en una nota al pie:
-
-- **Vendor lock-in de datos y de SDK**. Migrar fotos de un *bucket* es viable; migrar reglas de seguridad embebidas en un BaaS de auth es un proyecto.
-- **Límites de consulta** que aparecen en producción (lecturas por segundo, tamaño de archivo, regiones).
-- **Cumplimiento**: residencia, retención, derecho de supresión. El Capítulo 9 vuelve sobre esto; aquí basta con no poner PII de compradores en un BaaS “de prototipo” que no tiene DPA.
-- **Falsa sensación de backend**. Un cliente móvil que habla directo con el BaaS sin *gateway* propio convierte las reglas del proveedor en tu superficie de ataque.
-
-Regla práctica: BaaS para *commodity*; FaaS o contenedor para reglas de negocio (precio, stock, fraude, liquidación al vendedor).
+BaaS cubre *commodities*: autenticación, objetos, push, a veces una base con reglas. Encaja si aceptas el **modelo de datos y el IAM del proveedor**. En la ADR hay que escribir lock-in de SDK y de reglas de auth, cuotas que aparecen en producción, residencia/DPA (Capítulo 9) y el riesgo de un cliente que habla al BaaS sin *gateway*. Regla: BaaS para *commodity*; FaaS o contenedor para precio, stock, fraude y liquidación.
 
 ## 3. Edge: CDN, funciones en el borde y latencia
 
@@ -180,13 +148,9 @@ Un CDN no es un acelerador inocente: es una **réplica de lectura con TTL**. El 
 - **Dinámico barato** en borde con *stale-while-revalidate* (listados).
 - **Dinámico crítico** en región, a menudo con caché de aplicación de segundos y reserva de stock en el checkout (Capítulos 3 y 4).
 
-Personalizar en el borde (geo, moneda, experimento) choca con la tasa de acierto de caché: si cada cookie genera una clave distinta, el CDN se convierte en un *proxy* caro. La táctica es **variar poco**: un encabezado de experimento con 2–3 valores, no un identificador de usuario en la clave.
+Personalizar en el borde (geo, moneda, experimento) choca con la tasa de acierto: si cada cookie genera una clave, el CDN se vuelve un *proxy* caro. La táctica es **variar poco**: un encabezado de experimento con 2–3 valores, no el `userId` en la clave.
 
-### Latencia: presupuesto, no sensación
-
-Un escenario de calidad para la home del marketplace podría ser: *comprador en LTE, p95 de primer contenido útil menor que 1,5 s; p95 de API de listado menor que 300 ms*. El borde ayuda al primer contenido. La API de listado sigue dependiendo del origen salvo que se **replique un índice de lectura** cerca del usuario (búsqueda regional, no la BD de escritura).
-
-Eso introduce **gravedad de datos**. Las fotos sí viven en el borde. El saldo de un cupón, no. Arquitectura de edge seria es, en gran parte, decidir **qué proyección de datos** se materializa cerca del usuario y con qué retraso máximo.
+Un escenario de calidad para la home: *comprador en LTE, p95 de primer contenido útil menor que 1,5 s; p95 de API de listado menor que 300 ms*. El borde ayuda al primer contenido. El listado sigue dependiendo del origen salvo que se **replique un índice de lectura** (no la BD de escritura). Esa es la **gravedad de datos**: las fotos sí viven en el borde; el saldo de un cupón, no.
 
 ## 4. Plataformas internas para desarrolladores (IDP)
 
@@ -222,9 +186,7 @@ Lo que no es self-service: un formulario que abre un ticket de tres semanas. Lo 
 
 ### Producto, no proyecto
 
-Una IDP tiene usuarios (desarrolladores), *backlog*, SLOs (tiempo hasta el primer *deploy*, tasa de *golden path* usado, tiempo medio de recuperación de un entorno) y soporte. Si nadie mide adopción, el portal se pudre: las plantillas quedan en Node 16, el *chart* no tiene *topology spread*, y los equipos “rebeldes” copian un repo de 2022.
-
-Relación con este capítulo: la IDP es el sitio donde se **industrializa** la decisión serverless vs contenedor vs edge. Sin plataforma, cada equipo reabre el debate; con plataforma, el debate ocurre una vez por *golden path* y se revisa por ADR cuando cambian cuotas, precios o incidentes.
+Una IDP tiene usuarios, *backlog*, SLOs (tiempo hasta el primer *deploy*, adopción del *golden path*) y soporte. Si nadie mide, el portal se pudre y los equipos copian un repo de 2022. Aquí es donde se **industrializa** serverless vs contenedor vs edge: el debate ocurre una vez por plantilla y se revisa por ADR cuando cambian cuotas, precios o incidentes.
 
 Mini-ADR de ejemplo:
 
@@ -246,35 +208,10 @@ Esta es la pregunta que el laboratorio pide clasificar. No se responde con “so
 | ¿La unidad de trabajo cabe en segundos o pocos minutos? | Sí | Jobs largos, *streaming*, *websocket* | Microtareas de petición |
 | ¿El p99 de arranque importa al usuario? | Solo si hay instancias calientes | Sí, procesos largos | Runtimes de isolate suelen arrancar rápido |
 | ¿Necesitas estado local, GPU, kernel, sidecar complejo? | No | Sí | No |
-| ¿El lenguaje y las libs caben en el runtime del proveedor? | Sí | Imagen propia | Runtime aún más estrecho |
-| ¿Hay que hablar con VPC, NFS, drivers raros? | Friction alta | Natural | Casi nunca |
-| ¿El coste a régimen es el GB-segundo o la réplica? | Spiky | Estable | Ancho de banda y *compute* de PoP |
-| ¿El equipo ya opera Kubernetes bien? | FaaS para los bordes del sistema | Default razonable | Complemento de frontend |
+| ¿El runtime del proveedor basta (lenguaje, VPC, GPU)? | Sí | Imagen y sidecars propios | Casi nunca GPU/VPC |
+| ¿El coste a régimen es GB-segundo o réplica? | Spiky | Estable | Ancho de banda y *compute* de PoP |
 
-### Capacidades típicas del marketplace
-
-El mismo producto mezcla los tres. Eso no es incoherencia: es **heterogeneidad justificada**.
-
-- **Ficha de producto y assets**: edge + CDN.
-- **Búsqueda y ranking**: contenedor (o servicio gestionado de search) por índices largos, memoria y latencia estable.
-- **Checkout y pasarela**: contenedor o servicio con instancias calientes; nada de cold start en el clic de pagar.
-- **Webhook de pago y de transportista**: FaaS + cola + idempotencia.
-- **Procesado de imagen y vídeo corto**: FaaS o *jobs* que escalan a cero.
-- **Notificaciones** (email/push): BaaS o FaaS fan-out.
-- **Conciliación nocturna de comisiones**: *batch* en contenedor o *step orchestration* con funciones cortas, no una función de 45 minutos.
-- **Panel del vendedor con sesiones largas y websockets de chat**: contenedor.
-- **Banner geo y experimento de home**: edge.
-
-### Híbridos que funcionan
-
-No hay que elegir un bando. Patrones estables:
-
-1. **Contenedor para el núcleo, FaaS para los radios.** El radio es un evento del mundo (S3, EventBridge, webhook, cron).
-2. **API Gateway + FaaS** solo para APIs de baja QPS y alta irregularidad (integraciones B2B de un vendedor pequeño).
-3. **Contenedor que escala a cero** cuando quieres empaquetado Docker sin operar el clúster 24/7, aceptando un arranque peor que un isolate de borde.
-4. **Edge delante, origen detrás.** El borde nunca es la fuente de verdad del pedido.
-
-Anti-patrón: “migrar todo a funciones” porque el informe anual del proveedor lo celebra. El síntoma es un *distributed monolith* de 200 funciones que comparten una capa de *libs* versionada a mano, con cold starts en cadena y un grafo de permisos ilegible. Anti-patrón simétrico: “nada de serverless” cuando el 90 % del tiempo los workers de imagen están a CPU 2 %.
+El marketplace mezcla los tres: ficha y banner en edge; búsqueda, checkout y chat en contenedor caliente; webhooks, miniaturas y *fan-out* en FaaS; comisiones en *batch*. Eso es **heterogeneidad justificada**, no incoherencia. Patrones estables: contenedor en el núcleo y FaaS en los radios (eventos); edge delante y origen detrás; nunca el borde como fuente de verdad del pedido. Anti-patrón: “migrar todo a funciones” y acabar en un *distributed monolith* de 200 *handlers* con cold starts en cadena. El simétrico: “nada de serverless” con workers de imagen al 2 % de CPU.
 
 ## 6. Operar serverless: eventos, seguridad y observabilidad
 
@@ -288,56 +225,19 @@ Las funciones se componen con colas, *buses* y orquestadores. Encadenar síncron
 - Una **coreografía** por eventos cuando los consumidores son independientes (indexar búsqueda, generar miniatura, avisar al vendedor).
 - **Idempotencia** en todos los consumidores: el proveedor reintenta.
 
-```mermaid
-sequenceDiagram
-  participant P as Pasarela de pago
-  participant F as Funcion webhook
-  participant Q as Cola
-  participant O as Servicio pedidos
-  participant I as Indexador
-  P->>F: evento cobro
-  F->>O: aplicar pago idempotente
-  F->>Q: publicar OrderPaid
-  Q->>I: actualizar busqueda
-  F-->>P: 200
-```
+Si el indexador falla, el pago no debe revertirse. Si el webhook se reintenta, pedidos no debe cobrar dos veces. Esos invariantes son arquitectura; el logo del FaaS es irrelevante.
 
-Si `I` falla, el pago no debe revertirse. Si `F` se reintenta, `O` no debe cobrar dos veces. Esos invariantes son arquitectura; el logo del FaaS es irrelevante.
+### Seguridad y señales (puentes a los Capítulos 9 y 10)
 
-### Seguridad mínima (puente al Capítulo 9)
+Identidad por función con *least privilege*; secretos en almacén; camino privado al origen de pedidos (el cold start de VPC se mitiga con instancias calientes o proxy, no abriendo la BD); URL autenticadas, no un `Function URL` público sin gobierno; *lockfile* auditado como en cualquier contenedor.
 
-- Identidad por función: rol con *least privilege*, no un usuario compartido “serverless-admin”.
-- Secretos en almacén, rotación, nunca en variables de entorno commiteadas.
-- Red: si la función toca el origen de pedidos, el camino es privado; el cold start de ENI/VPC se mitiga con instancias calientes o con un proxy, no con “abrimos la BD a internet un rato”.
-- Superficie: URL firmadas o autenticadas; un `Function URL` público es un API sin el gobierno del *gateway*.
-- Dependencias: el *lockfile* de una función se audita igual que el de un contenedor. La cadena de suministro no desaparece porque el *zip* pese 12 MB.
-
-### Señales que hay que emitir
-
-El Capítulo 10 profundiza en observabilidad. Aquí el mínimo serverless:
-
-- **Métricas**: invocaciones, errores, throttles, duración p50/p95/p99, concurrencia usada vs reservada, cold starts (si el proveedor los expone o si los mides con un *init timestamp*).
-- **Trazas**: un `trace id` desde el *gateway* o el borde hasta la función y el servicio de pedidos. Sin eso, un checkout lento es un mito.
-- **Logs estructurados** con `orderId` y `eventId`, no con cuerpos de tarjeta.
-- **Coste como señal**: GB-segundo y invocaciones por *golden path*, alertadas cuando un *deploy* dispara el p95 de duración (un SDK mal inicializado se ve antes en la factura que en el SLO).
-
-Sin estas señales, el equipo no puede decidir si el cold start es un problema real o una anécdota de *staging*.
+Mínimo de señales: invocaciones, errores, throttles, duración p50/p95/p99, concurrencia, cold starts, `trace id` de borde a pedidos, logs con `orderId`/`eventId` (sin cuerpos de tarjeta), y **coste** (GB-segundo por *golden path*). Sin eso el cold start es anécdota, no dato.
 
 ## 7. El marketplace como mapa de runtimes
 
-Cerrar el capítulo exige bajar a un mapa, no a una lista de productos de un hiperescalador. El marketplace B2C del cuaderno (compradores, vendedores externos, soporte, pasarela) se deja partir así:
+El mapa no es una lista de productos de un hiperescalador. **Borde:** home, fichas, imágenes, *flags* de UI, WAF. **FaaS:** webhooks, correo, miniaturas, validación de CSV en *object storage*. **Contenedores:** escritura de catálogo, carrito, checkout, reserva de stock, búsqueda, backoffice. **BaaS:** identidad y push, nunca el libro de pedidos.
 
-**Zona de borde.** Home, fichas cacheables, imágenes, *feature flags* de UI, WAF. Objetivo: p95 de estáticos bajo y origen protegido de bots.
-
-**Zona de región elástica (FaaS).** Eventos del mundo exterior y trabajo a ráfagas: webhooks, *fan-out* de correo, transcodificado ligero, validación de CSV de catálogo subido por el vendedor (el CSV vive en objetos; la función valida y emite un evento “catálogo aceptado”).
-
-**Zona de región estable (contenedores).** Catálogo de escritura, carrito, checkout, inventario con reserva, liquidación, búsqueda, backoffice de soporte. Procesos calientes, SLOs estrictos, sidecars de malla o de telemetría si el Capítulo 6 los introdujo.
-
-**Zona BaaS.** Identidad del comprador si el riesgo de lock-in es aceptable; notificaciones push; nunca el libro de pedidos.
-
-Ese mapa se revisa cuando cambia un atributo de calidad. Si el checkout pasa a ser *global* con compradores en tres continentes, no “pones el checkout en el borde”: replicas lecturas, acercas el origen de pago y mantienes la consistencia del stock en un líder claro. Si las miniaturas se vuelven vídeo de 2 GB, sales de FaaS y entras en *jobs* con GPU o en un *transcoder* gestionado.
-
-La IDP es el mecanismo para que un equipo nuevo no descubra este mapa por Slack. El *golden path* ya sabe en qué zona nace un servicio y qué SLO, qué techo de concurrencia y qué presupuesto de GB-segundo le corresponden.
+Se revisa cuando cambia un atributo de calidad: un checkout global no se “pone en el borde”; se replican lecturas y el stock sigue teniendo un líder. Un vídeo de 2 GB sale de FaaS y entra en un *job*. La IDP evita que un equipo nuevo descubra este mapa por Slack: el *golden path* ya trae zona, SLO, techo de concurrencia y presupuesto de GB-segundo.
 
 ## Resumen del capítulo
 
@@ -465,12 +365,12 @@ Sustituye números por los de tu pico real o por un pico hipotético documentado
 
 ## Lecturas recomendadas
 
-- Mike Roberts, John Chapin — *What are Cloud Native Applications?* y ensayos de Roberts sobre serverless (modelo de operaciones y límites).
-- AWS — *Serverless Lens* del Well-Architected Framework (cuotas, coste, resiliencia; adaptar el proveedor que uses).
-- Matthew Skelton, Manuel Pais — *Team Topologies* (equipo de plataforma, carga cognitiva, *thinnest viable platform*).
-- Evan Bottcher / Thoughtworks — artículos sobre *platform engineering* y *paved roads*.
-- Ilya Grigorik — *High Performance Browser Networking* (RTT, TLS, por qué el borde existe).
-- Documentación de tu CDN y de tu FaaS: tablas de timeout, concurrencia y modelo de aislamiento. Son requisitos, no anexos.
+- Mike Roberts — ensayos sobre serverless (operación, límites y coste de composición).
+- AWS — *Serverless Lens* del Well-Architected Framework (cuotas y resiliencia; adaptar el proveedor que uses).
+- Matthew Skelton, Manuel Pais — *Team Topologies* (equipo de plataforma y *thinnest viable platform*).
+- Evan Bottcher / Thoughtworks — *platform engineering* y *paved roads*.
+- Ilya Grigorik — *High Performance Browser Networking* (RTT y por qué existe el borde).
+- Tablas de timeout, concurrencia y aislamiento de tu FaaS y tu CDN: son requisitos, no anexos.
 
 **Anterior:** [Capítulo 6](capitulo_06.md) — Arquitectura cloud-native, contenedores y orquestación
 

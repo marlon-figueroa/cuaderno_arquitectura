@@ -19,17 +19,11 @@ Al terminar este capítulo deberías poder:
 
 ## 1. Deuda técnica: un vocabulario útil, no un juicio
 
-Ward Cunningham usó la metáfora de la **deuda técnica** para hablar de un atajo consciente: entregas más rápido hoy y aceptas pagar **interés** mañana, en forma de cambios más lentos, más defectos o más miedo a tocar el código. La metáfora funciona cuando hay un plan de pago, aunque sea parcial. Deja de funcionar cuando “deuda” se convierte en insulto (“este módulo es una basura”) o en culpable abstracto que nadie puede negociar.
+Ward Cunningham usó la metáfora de la **deuda técnica** para un atajo consciente: entregas más rápido hoy y aceptas pagar **interés** mañana (cambios más lentos, más defectos, más miedo a tocar el código). Sirve si hay un plan de pago. Deja de servir cuando “deuda” es un insulto o un culpable abstracto.
 
-En un marketplace B2C la deuda no vive solo en el código. Vive en el contrato con el **inventario legacy** del Capítulo 1, en la base compartida que el catálogo y el checkout escriben a la vez, en el runbook que solo conoce una persona, y en el test que nadie se atreve a borrar. El Capítulo 2 enseña a registrar **decisiones** y **trade-offs**; este capítulo enseña a registrar lo que esas decisiones —o su ausencia— dejaron pendiente.
+En el marketplace B2C la deuda no vive solo en el código: vive en el **inventario legacy** del Capítulo 1, en la base que catálogo y checkout escriben a la vez, en el runbook de una sola persona y en el test que nadie borra. El Capítulo 2 registra **decisiones**; este capítulo registra lo que esas decisiones —o su ausencia— dejaron pendiente.
 
-### La deuda no es un defecto moral
-
-Tres aclaraciones evitan conversaciones tóxicas:
-
-1. **Una decisión correcta en su contexto puede ser deuda hoy.** Elegir un monolito modular en el MVP (Capítulo 3) no fue un error; extraer servicios sin dolor de acoplamiento sí lo sería. El contexto cambió: hay más equipos, más picos y un inventario que ya no aguanta el ritmo de publicaciones.
-2. **No toda complejidad es deuda.** Un motor de precios con muchas reglas puede ser dominio difícil, no suciedad. La deuda aparece cuando esa complejidad **no está encapsulada** y cada promoción rompe el checkout.
-3. **El interés se paga aunque nadie lo facture.** Cada hora extra en un hotfix, cada despliegue congelado en campaña, cada “mejor no tocamos stock” es interés. Si no lo nombramos, el presupuesto de producto lo paga igual, solo que de forma invisible.
+Tres aclaraciones evitan la conversación tóxica: (1) una decisión correcta puede ser deuda **hoy** —el monolito modular del MVP (Capítulo 3) no fue un error; extraer servicios sin dolor sí lo sería—; (2) no toda complejidad es deuda: un motor de precios denso puede ser dominio, no suciedad, hasta que no está encapsulado; (3) el interés se paga igual, facturado o no: hotfixes, freezes de campaña y “mejor no tocamos stock” ya salen del presupuesto de producto.
 
 ### Tipos de deuda (para clasificar, no para etiquetar personas)
 
@@ -46,25 +40,13 @@ Usar tipos ayuda a elegir **táctica**. Mezclarlos en un único backlog “arreg
 | **De conocimiento** | Documentación viva, ADRs | Nadie sabe por qué el legado es maestro de existencias | Reescrituras por rumor, no por evidencia |
 | **De seguridad y cumplimiento** | Controles, secretos, auditoría | Credenciales del legado en un properties compartido | Hallazgos de auditoría, incidentes de acceso (Capítulo 9) |
 
-El cuadrante divulgativo de Martin Fowler (prudente/imprudente × deliberada/accidental) sigue siendo útil como **lenguaje**, no como veredicto. Una deuda **prudente y deliberada** es un YAGNI bien aplicado (Capítulo 1): no construimos un bus de eventos en el día uno. Una deuda **accidental** aparece cuando el dominio se entendió mal: el inventario no era un detalle, era una **restricción**. Una deuda **imprudente** es copiar microservicios por moda sin el gobierno del Capítulo 2 ni la operación del Capítulo 10.
+El cuadrante de Fowler (prudente/imprudente × deliberada/accidental) es **lenguaje**, no veredicto. Deuda **prudente y deliberada**: YAGNI del Capítulo 1 (sin bus de eventos el día uno). **Accidental**: se trató el inventario como detalle y era una **restricción**. **Imprudente**: microservicios por moda sin gobierno (Capítulo 2) ni operación (Capítulo 10).
 
-### Deuda, riesgo y restricción
-
-No conviene mezclar tres conceptos:
-
-- **Restricción**: el inventario legacy *es* el sistema maestro de existencias. No se vota. Se rodea o se sustituye con un plan.
-- **Riesgo**: el conector SOAP puede dejar de responder en Black Friday. Se mitiga con timeouts, circuit breaker (Capítulo 1) y un SLO (Capítulo 10).
-- **Deuda**: seguimos consultando stock en el hilo del checkout porque nunca introdujimos una lectura propia. Se paga con un incremento de modernización.
-
-Cuando un equipo dice “hay mucha deuda”, pide la frase siguiente: **deuda de qué tipo, con qué interés, en qué incremento se paga y qué deja de hacerse a cambio**. Sin esa frase, “deuda” es solo frustración.
+No mezcles tres conceptos. **Restricción**: el inventario *es* el maestro de existencias; no se vota, se rodea. **Riesgo**: el SOAP puede caer en Black Friday; se mitiga con timeout, circuit breaker (Capítulo 1) y SLO (Capítulo 10). **Deuda**: el checkout sigue consultando stock en el hilo síncrono; se paga con un incremento. Si alguien dice “hay mucha deuda”, pide tipo, interés, incremento de pago y qué se deja de hacer a cambio.
 
 ## 2. Cómo medir la deuda sin convertirla en un tribunal
 
-Medir sirve para **priorizar y negociar**, no para rankear personas. En cuanto un tablero de “calidad” entra en la evaluación de desempeño, los números se maquillan y el registro deja de ser honesto. El Capítulo 2 trata el gobierno de decisiones; aquí el gobierno es el de **capacidad**: cuánto del tiempo del equipo se reserva a pagar interés antes de que el interés coma el roadmap.
-
-### Evidencia que se puede mirar juntos
-
-Combina señales. Una sola métrica miente.
+Medir sirve para **priorizar y negociar**, no para rankear personas. Si el tablero de “calidad” entra en el desempeño, los números se maquillan. El Capítulo 2 gobierna decisiones; aquí se gobierna **capacidad**: cuánto tiempo se reserva a pagar interés antes de que se coma el roadmap. Combina señales: una sola métrica miente.
 
 | Señal | Qué pregunta responde | Cómo usarla sin culpa |
 |-------|----------------------|------------------------|
@@ -77,11 +59,11 @@ Combina señales. Una sola métrica miente.
 | **Conocimiento** | ¿Cuántas personas pueden explicar el conector? | Bus factor como riesgo operativo, no como falta de heroicidad. |
 | **Observabilidad** | ¿Vemos el legado o es una caja muda? | Si no hay traza ni SLO, primero instrumentar (Capítulo 10). |
 
-Las métricas DORA (frecuencia de despliegue, *lead time*, tasa de fallos de cambio, tiempo de restauración) son un **marco de conversación** con operaciones, no un ranking interno. En modernización, una caída temporal de frecuencia puede ser saludable: estás introduciendo un proxy y tests de contrato. Lo que no es saludable es un *lead time* de semanas para un cambio de un campo de stock.
+Las métricas DORA son un **marco de conversación** con operaciones, no un ranking. Una caída temporal de frecuencia al introducir un proxy puede ser saludable; un *lead time* de semanas para un campo de stock no lo es.
 
-### El registro de deuda (artefacto, no altar)
+### El registro de deuda
 
-Un registro ligero cabe en la wiki junto a las mini-ADR. Cada ítem tiene dueño de **negocio del problema**, no dueño de la culpa.
+Cabe en la wiki junto a las mini-ADR. El dueño es del **problema**, no de la culpa.
 
 | Campo | Ejemplo (inventario del marketplace) |
 |-------|--------------------------------------|
@@ -94,35 +76,13 @@ Un registro ligero cabe en la wiki junto a las mini-ADR. Cada ítem tiene dueño
 | **Qué no haremos** | Reescribir el legado entero; extraer microservicios de checkout |
 | **Estado** | Aceptada / en pago / diferida con fecha de revisión |
 
-El **principal** es el coste de pagar; el **interés** es lo que ya pagas cada semana. Si el interés es bajo y estable, diferir es una decisión válida: documéntala. Si el interés crece (más equipos, más campañas, más SKU), diferir deja de ser prudente.
+El **principal** es el coste de pagar; el **interés**, lo que ya pagas cada semana. Si el interés es bajo y estable, diferir es válido (documéntalo). Si crece con equipos, campañas o SKU, deja de ser prudente.
 
-### Prácticas que evitan la cultura de la culpa
-
-- **Hablar de sistemas y de escenarios**, no de autores. El escenario de calidad del Capítulo 1 (“checkout p95 < 500 ms”) es más útil que “el código del legado es horrible”.
-- **Separar deuda elegida de deuda heredada.** El conector SOAP puede ser una restricción de un proveedor; el *god object* del checkout suele ser acumulación interna.
-- **Presupuesto explícito.** Un porcentaje de capacidad (por ejemplo 15–20 % del tiempo del equipo) para interés de deuda evita el ciclo “solo features hasta el incidente”. El número se negocia con producto; no se esconde en “refactor técnico”.
-- **No gamificar linters.** Un recuento de *code smells* sin ligarlo a interés de negocio produce limpiezas cosméticas y deja intacto el inventario.
-- **Revisar el registro en el mismo ritual que las ADR.** Si las decisiones viven en un sitio y la deuda en otro, nadie conecta consecuencias (Capítulo 2).
-
-Medir sin culpa no significa ser suave: significa ser **preciso**. “Este límite nos cuesta dos días por promoción y un incidente por trimestre” es una frase que un director de producto puede priorizar. “Hay que reescribir todo porque está mal” no lo es.
+Prácticas que evitan la culpa: hablar de **escenarios** del Capítulo 1 (“checkout p95 < 500 ms”), no de autores; separar deuda elegida (YAGNI) de heredada (SOAP del proveedor); reservar un **presupuesto** negociado (por ejemplo 15–20 % de capacidad) en lugar de esconderlo en “refactor”; no gamificar linters; revisar el registro en el mismo ritual que las ADR (Capítulo 2). Precisión: “este límite cuesta dos días por promoción y un incidente por trimestre” se puede priorizar. “Hay que reescribir todo” no.
 
 ## 3. Evaluación del legado: el inventario del marketplace
 
-El Capítulo 1 introdujo un C4 de contexto con un actor técnico inevitable: **inventario legacy**. El laboratorio de aquel capítulo pedía no mostrar bases de datos internas en el contexto; el inventario *sí* aparece porque es un **sistema externo** con el que el marketplace ya tiene un contrato. Modernizar empieza por respetar esa frontera y describirla con honestidad.
-
-### Qué significa “evaluar” (y qué no)
-
-Evaluar no es opinar si el COBOL, el ERP o el SOAP “deberían existir”. Evaluar es responder, con evidencia:
-
-- ¿Qué **valor** produce hoy (restricción, no capricho)?
-- ¿Quién **depende** de él (vista de contenedores y de integración, Capítulos 1 y 5)?
-- ¿Con qué **calidad** lo hace (escenarios del Capítulo 1, SLI/SLO del Capítulo 10)?
-- ¿Qué **riesgos** concentra (seguridad del Capítulo 9, operación, conocimiento)?
-- ¿Qué **incrementos** son factibles sin apagar la tienda?
-
-### Dimensiones de un inventario de legado
-
-Aplica la misma tabla a cada sistema o módulo candidato. El marketplace típico no tiene un solo legado: tiene inventario, a veces facturación, a veces un bus de ficheros de catálogo de vendedores.
+El Capítulo 1 ya puso el **inventario legacy** en el C4 de contexto: no es una tabla interna, es un **sistema externo** con contrato. Evaluar no es opinar si el ERP “debería existir”. Es responder con evidencia: qué valor produce, quién depende (Capítulos 1 y 5), con qué calidad (escenarios y SLO, Capítulos 1 y 10), qué riesgos concentra (Capítulo 9, operación, conocimiento) y qué incrementos caben sin apagar la tienda. Aplica la tabla a cada candidato: el marketplace suele tener más de un legado (inventario, facturación, ficheros de vendedores).
 
 | Dimensión | Pregunta guía | Ejemplo inventario |
 |-----------|---------------|-------------------|
@@ -136,13 +96,9 @@ Aplica la misma tabla a cada sistema o módulo candidato. El marketplace típico
 | **Ajuste tecnológico** | ¿Runtime soportado, parches, vendor? | Versión sin soporte en 18 meses |
 | **Acoplamiento organizacional** | ¿Un cambio de stock exige al equipo de checkout? | Sí: el cliente SOAP está incrustado en pedidos |
 
-Una puntuación 1–5 por dimensión sirve como **mapa**, no como ranking de vergüenza. Los candidatos a modernizar no son “los más feos”: son aquellos con **alto interés** (criticidad × dolor de cambio × incidentes) y un **incremento viable**.
+Una nota 1–5 por dimensión es un **mapa**, no un ranking. Se moderniza lo de **alto interés** (criticidad × dolor × incidentes) con incremento viable.
 
-### Lectura C4 del inventario
-
-**Contexto (nivel 1):** el marketplace consulta stock y, en algunos flujos, reserva existencias. El almacén o el ERP sigue siendo el maestro. Compradores y vendedores no hablan con el legado; hablan con la tienda.
-
-**Contenedores (nivel 2):** hoy suele haber un cliente embebido en la API HTTP. Eso es una decisión de asignación, no una ley. El primer movimiento de modernización casi nunca es “un microservicio de stock”: es **sacar el cliente detrás de un puerto** (inversión de dependencias, Capítulo 1) y, si hace falta, un contenedor *facade* que concentre timeouts, reintentos y métricas (Capítulos 4 y 10).
+**C4 contexto:** el marketplace consulta y a veces reserva; el ERP sigue maestro; compradores y vendedores no hablan con el legado. **C4 contenedores:** el cliente suele estar embebido en la API; el primer movimiento casi nunca es “un microservicio de stock”, sino **un puerto** (Capítulo 1) y, si hace falta, un *facade* con timeout, reintentos y métricas (Capítulos 4 y 10).
 
 ```mermaid
 flowchart LR
@@ -157,7 +113,7 @@ flowchart LR
   api --> facade --> legado
 ```
 
-Este diagrama aún **no** decide monolito frente a microservicios. El Capítulo 3 cubre esa elección de estilo: aquí solo se hace visible un límite que ya existía y se estaba violando en el código.
+El diagrama **no** decide monolito frente a microservicios (eso es el Capítulo 3): solo hace visible un límite que el código ya violaba.
 
 ### Criterios para “tocar”, “envolver” o “dejar”
 
@@ -169,15 +125,15 @@ Este diagrama aún **no** decide monolito frente a microservicios. El Capítulo 
 | **Sustituir escrituras** | El legado ya no puede ser maestro y hay dueño de datos nuevo | Big-bang de datos, pedidos huérfanos |
 | **Retirar** | Nadie consulta, hay sucesor, hay fecha | Apagar un batch que nadie documentó |
 
-El inventario del marketplace casi nunca se “deja” del todo: es demasiado crítico. Tampoco se sustituye en un trimestre si es el maestro de almacén. La evaluación honesta suele concluir: **envolver, extraer lecturas, y solo después negociar escrituras**.
+El inventario casi nunca se deja (es crítico) ni se sustituye en un trimestre. Lo habitual: **envolver, extraer lecturas y, después, negociar escrituras**.
 
 ## 4. Estrategias: strangler fig, branch by abstraction y las R
 
-Modernizar es un **portfolio de tácticas**, no un único proyecto heroico. Tres familias cubren la mayoría de los casos del marketplace. El detalle de *cuándo* un módulo debe ser un servicio independiente pertenece al Capítulo 3; aquí usamos esas conclusiones, no las reabrimos.
+Modernizar es un **portfolio de tácticas**, no un proyecto heroico. El *cuándo* un módulo debe ser servicio está en el Capítulo 3; aquí no se reabre.
 
 ### Strangler fig (higo estrangulador)
 
-Martin Fowler describe el **strangler fig** como una enredadera que crece alrededor del árbol viejo: el tráfico nuevo pasa por un interceptador; el legado sigue sirviendo lo que aún no se ha sustituido; al final el árbol viejo se retira. En el marketplace, el “árbol” es el inventario y a veces trozos de catálogo.
+Fowler describe el **strangler fig** como una enredadera alrededor del árbol viejo: se intercepta tráfico, el legado sirve el resto, al final se retira. En el marketplace el árbol es el inventario y, a veces, trozos de catálogo.
 
 ![Figura 11 — El trafico del marketplace pasa por un proxy: las lecturas piloto van al modulo nuevo y el resto sigue al inventario legado hasta que el dual-run se retira.](imagenes/fig11_strangler_legado.svg)
 
@@ -209,11 +165,11 @@ sequenceDiagram
   Proxy-->>Api: StockLevel
 ```
 
-El strangler **no** exige microservicios. El “stock nuevo” puede ser un módulo del monolito modular con su propia tabla de lecturas. Extraer un contenedor aparte es un paso posterior, justificado por equipos, escala o fallos independientes (Capítulo 3).
+El strangler **no** exige microservicios: el stock nuevo puede ser un módulo del monolito con su tabla de lecturas. Extraer un contenedor es un paso posterior, justificado por equipos o fallos (Capítulo 3).
 
 ### Branch by abstraction
 
-**Branch by abstraction** (Paul Hammant y la tradición de *trunk-based development*) introduce una interfaz en el proceso, migra llamadas a esa interfaz, intercambia la implementación y borra la rama vieja. Es el primo interno del strangler: no hace falta un proxy de red.
+**Branch by abstraction** (Paul Hammant, *trunk-based development*) introduce una interfaz, migra llamadas, intercambia la implementación y borra la vieja. Es el primo interno del strangler: no hace falta un proxy de red.
 
 ```typescript
 interface StockPort {
@@ -236,11 +192,11 @@ class CatalogStockAdapter implements StockPort {
 }
 ```
 
-El dominio de checkout depende de `StockPort`, no de SOAP ni de PostgreSQL (inversión de dependencias, Capítulo 1). El flag o la configuración elige el adaptador. Cuando el adaptador nuevo cubre el 100 % de SKU piloto y los SLO se cumplen, el adaptador viejo se borra. Ese borrado **es** el pago de deuda: si no se borra, has creado un segundo legado.
+Checkout depende de `StockPort`, no de SOAP (inversión de dependencias, Capítulo 1). El flag elige el adaptador. Cuando el nuevo cubre el piloto y los SLO se cumplen, el viejo se **borra**: si no, hay un segundo legado.
 
-### Rehost, replatform, refactor (y cuándo no reescribir)
+### Rehost, replatform, refactor
 
-El lenguaje de las “R” de migración a nube (popularizado en programas de modernización) es tosco pero útil para **no mezclar ambiciones**:
+Las “R” de migración a nube son toscas pero evitan mezclar ambiciones:
 
 | Estrategia | Qué cambia | Encaja cuando | No encaja cuando |
 |------------|------------|---------------|------------------|
@@ -250,35 +206,15 @@ El lenguaje de las “R” de migración a nube (popularizado en programas de mo
 | **Replace** | Producto nuevo (SaaS, ERP nuevo, módulo greenfield) | El legado no tiene dueño ni evolución | Subestimas la migración de datos y de procesos de almacén |
 | **Retain / retire** | Nada, o apagado | Bajo interés, o sucesor ya en producción | Retain eterno sin fecha de revisión |
 
-Rehost y replatform **no** pagan deuda arquitectónica. Pagan deuda de infraestructura y a veces de seguridad (parches, secretos, red). Son válidos como **incremento 0** del inventario: mover el conector a un sitio observable y parchable *antes* de extraer lecturas. El Capítulo 6 cubre contenedores y orquestación; el Capítulo 7, funciones y plataformas. Ninguno sustituye un modelo de existencias coherente.
+Rehost y replatform **no** pagan deuda de modelo: pagan infraestructura y, a veces, parches. Sirven como **incremento 0**: poner el conector donde se vea y se parche *antes* de extraer lecturas. El Capítulo 6 (contenedores) y el 7 (funciones) no sustituyen un modelo de existencias.
 
-### Eventos y APIs como herramientas, no como destino
-
-Cuando extraes lecturas o reservas, aparecen preguntas del Capítulo 4 (¿el stock se publica como evento `StockAdjusted`?) y del Capítulo 5 (¿versión del contrato, idempotencia, *gateway*?). Respóndelas en ADR. No las uses para justificar una malla de veinte servicios. El strangler más sano del marketplace suele ser:
-
-- lecturas de catálogo y disponibilidad **desacopladas** del checkout;
-- escrituras de reserva **aún** en el maestro, o sagas cortas si el negocio acepta consistencia eventual;
-- notificaciones (correo, push) ya fuera del hilo síncrono, como en el C4 del Capítulo 1.
+Al extraer lecturas aparecen preguntas de los Capítulos 4 y 5 (evento `StockAdjusted`, versión de contrato, idempotencia). Respóndelas en ADR, no con una malla de veinte servicios. El strangler sano suele desacoplar **lecturas** de catálogo, dejar **reservas** en el maestro (o sagas cortas si negocio acepta consistencia eventual) y sacar notificaciones del hilo síncrono, como en el C4 del Capítulo 1.
 
 ## 5. Roadmap por incrementos y los riesgos del big-bang
 
-Un **big-bang** promete un corte limpio: un fin de semana, un ETL heroico, un go-live. En inventarios y pedidos, el big-bang concentra todos los riesgos en un instante en el que el negocio no puede vender. Un **roadmap por incrementos** concentra el riesgo en rebanadas que se pueden revertir.
+Un **big-bang** promete un corte limpio y concentra el riesgo en un instante en el que la tienda no puede vender. Un **roadmap por incrementos** lo reparte en rebanadas reversibles. Seduce el relato (“el 1 de marzo muere el legado”) y falla por datos (SKU duplicados, reservas a medias), conocimiento que no cabe en un runbook nocturno, dual-run improvisado *después* del corte, freeze de features y ausencia de SLO intermedios (Capítulo 10). Puede valer para un batch interno o un rehost espejo; para el inventario del checkout, casi nunca.
 
-### Por qué el big-bang seduce (y por qué falla)
-
-Seduce porque simplifica el relato: “el 1 de marzo el legado muere”. Falla porque:
-
-- El modelo de datos no cabe en un mapeo de un shot: SKU duplicados, reservas a medias, devoluciones abiertas.
-- El conocimiento operativo no se transfiere en un runbook de 40 páginas leído la noche anterior.
-- El dual-run, si se improvisa al final, dura eterno *después* del corte, que es el peor momento.
-- El equipo congela features durante meses y el interés de producto explota: se vuelve a la rama vieja “solo por esta campaña”.
-- No hay SLO intermedios: o todo vale o nada vale (Capítulo 10).
-
-Big-bang no es siempre ilegal. Puede ser razonable para un batch interno sin clientes, o para un rehost de una VM que ya es espejo. Para el inventario que sostiene el checkout, casi nunca lo es.
-
-### Rebanadas que sí se pueden poner en un roadmap
-
-Orden típico para el inventario del marketplace (ajústalo a tu evidencia):
+Orden típico (ajústalo a la evidencia):
 
 1. **Instrumentar y encapsular.** Puerto `StockPort`, métricas, trazas, timeout y circuit breaker. Aún no hay verdad nueva; hay visibilidad. Sin esto, el strangler vuela a ciegas.
 2. **Lecturas piloto.** Un conjunto de SKU (un vendedor, una categoría) se sirve de un read model propio, alimentado por replicación, eventos o *polling* controlado. Flag de enrutado.
@@ -298,7 +234,7 @@ flowchart LR
   instr --> piloto --> sombra --> corte --> reserva --> retiro
 ```
 
-Cada caja es un incremento con **criterio de salida** medible. “Hacer el facade” no es criterio de salida. “p95 de getAvailability < 200 ms en SKU piloto y divergencia < 0,5 % durante 14 días” sí lo es.
+Cada caja necesita **criterio de salida**. “Hacer el facade” no vale. “p95 de getAvailability < 200 ms en SKU piloto y divergencia < 0,5 % durante 14 días” sí.
 
 ### Riesgos del enfoque incremental (también existen)
 
@@ -310,59 +246,30 @@ Cada caja es un incremento con **criterio de salida** medible. “Hacer el facad
 | **Congelar el legado** | “No lo tocamos porque vamos a sustituirlo” | El legado sigue en producción: parches de seguridad (Capítulo 9) no esperan |
 | **Sobre-extracción** | Cada incremento inventa un servicio | Volver al Capítulo 3: extraer cuando duele el equipo o el fallo, no por simetría |
 
-El roadmap se presenta a negocio como **opciones con fechas de revisión**, no como un Gantt de reescritura. El Capítulo 12 enseña a empaquetar esa conversación; aquí basta con que cada incremento tenga un valor narrable: menos timeouts en checkout, menos conciliaciones, menos miedo a publicar un SKU.
+A negocio se presenta como **opciones con fecha de revisión**, no como Gantt de reescritura. El Capítulo 12 empaqueta esa conversación; aquí cada incremento debe narrar un valor: menos timeouts, menos conciliaciones, menos miedo a publicar un SKU.
 
 ## 6. Gobierno de la modernización: decisiones, operación y calidad continua
 
-Modernizar sin gobierno produce un segundo sistema y ninguna retirada. El gobierno no es un comité semanal de arquitectura: es un conjunto pequeño de artefactos que ya conoces.
+Sin gobierno aparece un segundo sistema y ninguna retirada. No hace falta un comité: bastan artefactos que ya conoces.
 
-### Decisiones (Capítulo 2) ligadas a deuda
+Cada estrategia del apartado 4 merece ADR (Capítulos 1 y 2) con alternativas reales: replatform del conector, strangler de lecturas o reemplazo de ERP. Incluye **deuda aceptada** (frescura de 60 s, dual-run de un trimestre). El ítem “en pago” apunta a una ADR *aceptada*; al retirar el legado, la ADR pasa a *sustituida*. Sin ese cruce no se audita.
 
-Cada estrategia del apartado 4 merece una ADR (o mini-ADR del Capítulo 1) con alternativas reales: “replatform del conector” frente a “strangler de lecturas” frente a “reemplazo del ERP”. Las consecuencias deben incluir **deuda aceptada**: por ejemplo, consistencia eventual de 60 s en el listado, o un dual-run de un trimestre.
+Un strangler duplica caminos. Operaciones (Capítulo 10) necesita SLI distintos para legado, facade y módulo nuevo; SLO de checkout que no se esconda en el promedio; **error budget** del piloto (si se quema, el flag vuelve: el mecanismo funciona); runbook de divergencias y pager; trazas con el mismo `traceId` (o un log correlacionable si el SOAP no habla OpenTelemetry). Instrumentar no es un lujo: es la condición del incremento 1.
 
-El registro de deuda y el registro de ADR se cruzan: un ítem de deuda “en pago” apunta a una ADR *aceptada*; cuando se retira el legado, la ADR pasa a *sustituida* y el ítem a *cerrado*. Si no hay ese cruce, la modernización no se puede auditar.
+En el dual-run la superficie crece (Capítulo 9): no dejes escritura SOAP “por si acaso”, no copies extractos sin clasificar, no abras el facade a la SPA, no dejes de rotar secretos porque “se va a apagar”. Identidad, mínimo privilegio y fecha de cierre del camino viejo.
 
-### Operación y observabilidad (Capítulo 10)
-
-Un strangler duplica caminos. Operaciones necesita:
-
-- **SLI distintos** para legado, facade y módulo nuevo (latencia, error, frescura).
-- **SLO del checkout** que no se esconda detrás del promedio: el comprador no distingue si el SOAP o el read model falló.
-- **Error budget** para el piloto: si el camino nuevo quema el presupuesto, el flag vuelve atrás. Eso no es un fracaso del equipo; es el mecanismo funcionando.
-- **Runbook de dual-run**: cómo leer divergencias, cómo forzar ruta al legado, quién tiene el pager.
-- **Trazas** con el mismo `traceId` a través del proxy. Si el legado no habla OpenTelemetry, al menos un log correlacionable en el adaptador.
-
-Sin esto, el incremento 1 del roadmap está incompleto. Instrumentar no es un lujo de calidad continua: es la condición para modernizar sin magia.
-
-### Seguridad y cumplimiento (Capítulo 9) durante el dual-run
-
-El camino viejo y el nuevo conviven. Errores típicos:
-
-- Dejar la cuenta SOAP con privilegios de escritura “por si acaso” cuando el módulo nuevo ya reserva.
-- Copiar un extracto de inventario a un bucket sin clasificar datos (a veces hay proveedores o direcciones de almacén).
-- Abrir el facade a la red de la SPA en lugar de dejarlo detrás de la API.
-- Olvidar rotar secretos del legado porque “se va a apagar” (y no se apaga).
-
-La modernización es una ventana de **superficie extra**. DevSecOps aquí significa controles en el proxy (identidad, mínimo privilegio, auditoría de reservas) y una fecha para cerrar el camino viejo.
-
-### Nube y plataforma (Capítulos 6 y 7)
-
-Replatform del conector a un contenedor con probes y logs centralizados puede ser el incremento que desbloquea el resto. Serverless encaja en workers de sincronización o en comparación en sombra (carga esporádica), no en el hilo síncrono del checkout si el cold start rompe el p95. Esas son tácticas de plataforma al servicio del roadmap, no un cambio de religión.
-
-### Capacidad y negociación
-
-Gobierno también es decir **no**. No a extraer el checkout “porque el inventario ya tiene facade”. No a un proyecto de micro frontends en paralelo al strangler. El presupuesto de deuda (apartado 2) compite con campañas. La frase útil para producto es: “si no pagamos lecturas de stock este trimestre, el escenario de p95 del Capítulo 1 sigue siendo inalcanzable y el error budget del Capítulo 10 se quemará en el primer 11.11”. Esa frase une atributos de calidad, operación y modernización. El Capítulo 12 la convierte en un paquete presentable.
+Replatform a un contenedor con probes (Capítulo 6) puede desbloquear el resto. Serverless (Capítulo 7) encaja en sombra o sync, no en el hilo del checkout si el cold start rompe el p95. Gobierno también es **no**: no extraer checkout “porque ya hay facade”, no abrir un frente de micro frontends en paralelo. Frase para producto: “si no pagamos lecturas de stock, el p95 del Capítulo 1 sigue inalcanzable y el error budget del 10 se quema en el 11.11”. El Capítulo 12 la empaqueta.
 
 ## Resumen del capítulo
 
-1. La deuda técnica es **interés que ya pagas**; la metáfora sirve si hay tipos, evidencia y un plan de pago, no si es un insulto.
-2. Hay deuda arquitectónica, de código, de pruebas, de datos, de infraestructura, operativa, de conocimiento y de seguridad; mezclarlas en un único backlog impide priorizar.
-3. Medir combina hotspots, *lead time*, incidentes, acoplamiento, bus factor y observabilidad; el registro nombra interés, principal y fecha de revisión **sin rankear personas**.
-4. Evaluar el legado reutiliza el inventario del Capítulo 1 y las vistas C4: criticidad, integraciones, datos, conocimiento y un criterio de tocar, envolver o dejar.
-5. **Strangler fig** intercepta tráfico; **branch by abstraction** intercepta llamadas internas; rehost/replatform pagan deuda de plataforma, no de modelo.
-6. Extraer servicios es una consecuencia del Capítulo 3, no el objetivo de este capítulo.
-7. El roadmap va por incrementos con criterio de salida medible; el big-bang concentra migración de datos, operación y negocio en un corte difícil de revertir.
-8. Gobierno = ADR + registro de deuda + SLO/runbook + controles de seguridad + capacidad negociada. Sin retiro del camino viejo, la modernización es solo más superficie.
+1. La deuda es **interés que ya pagas**; la metáfora sirve con tipos, evidencia y plan de pago, no como insulto.
+2. Hay deuda arquitectónica, de código, de pruebas, de datos, de infraestructura, operativa, de conocimiento y de seguridad; un solo backlog impide priorizar.
+3. Medir combina hotspots, *lead time*, incidentes, acoplamiento, bus factor y observabilidad; el registro nombra interés y principal **sin rankear personas**.
+4. Evaluar el legado reutiliza el C4 del Capítulo 1: criticidad, integraciones, datos, conocimiento y un criterio de tocar, envolver o dejar.
+5. **Strangler fig** intercepta tráfico; **branch by abstraction**, llamadas internas; rehost/replatform pagan plataforma, no modelo.
+6. Extraer servicios es consecuencia del Capítulo 3, no el objetivo de este capítulo.
+7. El roadmap va por incrementos con criterio de salida; el big-bang concentra datos, operación y negocio en un corte difícil de revertir.
+8. Gobierno = ADR + registro + SLO/runbook + seguridad + capacidad. Sin retiro del camino viejo, solo hay más superficie.
 
 ## Preguntas de repaso
 
@@ -379,27 +286,16 @@ Gobierno también es decir **no**. No a extraer el checkout “porque el inventa
 
 ## Laboratorio práctico: plan de modernización del inventario legacy
 
-**Objetivo**: convertir el inventario del marketplace B2C (el mismo actor del C4 del Capítulo 1) en un plan que negocio y operaciones puedan priorizar: evaluación, estrategia, incrementos, riesgos y deuda explícita.
+**Objetivo**: convertir el inventario del marketplace B2C (C4 del Capítulo 1) en un plan priorizable: evaluación, estrategia, incrementos, riesgos y deuda.
 
 ### Pasos
 
-1. **Inventario y vistas**  
-   Recupera o redibuja C4 nivel 1 (contexto) y nivel 2 (contenedores) incluyendo el inventario legacy, la API, el checkout y al menos un worker. Lista consumidores reales del contrato de stock (checkout, listado, soporte, batch nocturno).
-
-2. **Evaluación por dimensiones**  
-   Completa la tabla de la sección 3 (criticidad, frecuencia de cambio, integraciones, datos, observabilidad, seguridad, conocimiento, acoplamiento). Puntúa 1–5 y escribe una frase de evidencia por dimensión (no un adjetivo).
-
-3. **Registro de deuda (tres ítems)**  
-   Elige tres ítems de tipos distintos. Para cada uno: interés actual, evidencia, principal estimado, pago propuesto, qué no harás. Evita nombres de personas.
-
-4. **Estrategia y mini-ADR**  
-   Elige strangler de lecturas, branch by abstraction, replatform del conector, o una combinación ordenada. Documenta contexto, decisión, alternativas y consecuencias (incluida deuda aceptada). Cita el Capítulo 3 si descartas extraer un microservicio ahora.
-
-5. **Roadmap de cuatro incrementos**  
-   Para cada incremento: valor para el comprador o para operaciones, criterio de salida medible, SLO o SLI nuevo, riesgo principal y rollback (flag, tráfico al legado, o freeze).
-
-6. **Paquete operativo mínimo**  
-   Escribe el runbook de dual-run en media página: cómo se ve una divergencia, quién actúa, cómo se correlaciona la traza (Capítulo 10), qué secreto o cuenta hay que no olvidar (Capítulo 9).
+1. **Vistas** — C4 contexto y contenedores con inventario, API, checkout y un worker. Lista consumidores del contrato de stock.
+2. **Evaluación** — Tabla de la sección 3, nota 1–5 y una frase de evidencia por dimensión (no un adjetivo).
+3. **Tres ítems de deuda** — Tipos distintos; interés, evidencia, principal, pago, qué no harás. Sin nombres de personas.
+4. **Mini-ADR** — Strangler de lecturas, branch by abstraction, replatform, o una combinación. Alternativas y deuda aceptada. Cita el Capítulo 3 si descartas un microservicio ahora.
+5. **Cuatro incrementos** — Valor, criterio de salida, SLI/SLO, riesgo y rollback (flag, legado o freeze).
+6. **Runbook de dual-run** — Media página: divergencia, quién actúa, traza (Capítulo 10), secreto o cuenta (Capítulo 9).
 
 ### Criterios de autoevaluación
 
@@ -415,42 +311,40 @@ Entrega sugerida: `imagenes/lab11-modernizacion.md` con tablas, una ADR y diagra
 
 ### Ejemplo trabajado (referencia breve)
 
-**Contexto C4**: marketplace B2C; comprador, vendedor, soporte, pasarela de pago e inventario legacy (ERP SOAP) como maestro de existencias.
+**Contexto**: marketplace B2C; comprador, vendedor, soporte, pasarela; ERP SOAP maestro de existencias.
 
-**Evaluación (extracto)**: criticidad 5 (sin stock no hay venta honesta); observabilidad 2 (solo logs del conector); conocimiento 2 (un analista ERP); acoplamiento 5 (cliente SOAP dentro de pedidos). Conclusión: envolver y extraer lecturas; no sustituir el ERP este año.
+**Evaluación (extracto)**: criticidad 5; observabilidad 2; conocimiento 2; acoplamiento 5 (SOAP dentro de pedidos). Envolver y extraer lecturas; no sustituir el ERP este año.
 
-**Deuda 1 (arquitectónica)**: lectura síncrona en checkout; interés: p95 y tres caídas SOAP; pago: facade + piloto de SKU. **Deuda 2 (conocimiento)**: mapeo SKU en una hoja; pago: diccionario versionado en el facade. **Deuda 3 (seguridad)**: usuario SOAP compartido; pago: cuenta de solo lectura para el camino nuevo.
+**Deuda**: (1) lectura síncrona en checkout — facade + piloto; (2) mapeo SKU en una hoja — diccionario en el facade; (3) usuario SOAP compartido — cuenta de solo lectura.
 
-**Mini-ADR**: se decide strangler de lecturas con `StockPort` y flag por vendedor; se acepta frescura de 60 s en listados. Se descarta big-bang de ERP (riesgo de almacén) y se descarta extraer microservicio de checkout (Capítulo 3: un solo equipo, el dolor está en la dependencia, no en el despliegue de pedidos). Replatform del conector a contenedor queda como incremento 0 de observabilidad.
+**Mini-ADR**: strangler de lecturas con `StockPort` y flag por vendedor; frescura 60 s. Se descarta big-bang de ERP y microservicio de checkout (Capítulo 3: un equipo; el dolor es la dependencia). Replatform del conector = incremento 0.
 
-**Incrementos**: (0) contenedor + métricas + timeout; (1) facade y SLO; (2) lecturas piloto 5 % SKU y sombra; (3) corte de lecturas del piloto; retiro del cliente SOAP en ese camino. Reservas siguen en el ERP.
+**Incrementos**: (0) contenedor y métricas; (1) facade y SLO; (2) piloto 5 % SKU y sombra; (3) corte de lecturas y retiro del SOAP en ese camino. Reservas siguen en el ERP. **Rollback**: flag off; error budget de checkout como freno.
 
-**Rollback**: flag off = 100 % legado; error budget del checkout como freno automático.
-
-Usa este esquema y sustituye puntuaciones y SKU por los de tu instancia real o por un laboratorio universitario equivalente.
+Sustituye notas y SKU por tu instancia real o un laboratorio equivalente.
 
 ## Glosario
 
 | Término | Definición breve |
 |---------|------------------|
-| **Anti-corruption layer (ACL)** | Adaptador que traduce el modelo del legado al de tu dominio para no contagiar términos y reglas. |
-| **Big-bang** | Corte único de sustitución del sistema viejo por el nuevo, con migración concentrada. |
-| **Branch by abstraction** | Técnica de sustituir una implementación detrás de una interfaz, con el código integrado en la rama principal. |
-| **Bus factor** | Número de personas que tendrían que “desaparecer” para que el conocimiento crítico se pierda. |
-| **Deuda técnica** | Atajo o acumulación que genera interés en forma de cambio más lento, más riesgo o más coste operativo. |
-| **Dual-run** | Periodo en el que camino viejo y nuevo conviven, a veces comparando resultados. |
-| **Facade / proxy de modernización** | Punto de interceptación que enruta tráfico hacia legado o sucesor. |
-| **Hotspot** | Módulo que combina cambio frecuente y alta complejidad; candidato a pagar interés. |
-| **Interés (deuda)** | Coste continuo de no pagar el principal: incidentes, lentitud, miedo. |
-| **Inventario legacy** | Sistema maestro de existencias heredado; restricción típica del marketplace de este cuaderno. |
-| **Principal (deuda)** | Esfuerzo estimado para retirar o reducir un ítem de deuda. |
-| **Read model** | Vista optimizada para consultas, a menudo alimentada por eventos o replicación. |
-| **Rehost** | Mover el sistema a otra infraestructura sin cambiar el diseño. |
-| **Replatform** | Cambiar la plataforma (contenedores, base gestionada) con cambios mínimos de dominio. |
-| **Registro de deuda** | Lista viva de ítems con tipo, interés, evidencia y plan de pago. |
-| **Shadow traffic** | Enviar una copia de las peticiones al sistema nuevo sin usarlo aún como respuesta oficial. |
-| **Strangler fig** | Modernización incremental que crece alrededor del legado hasta sustituir tráfico y retirar el viejo. |
-| **SKU piloto** | Subconjunto de catálogo usado para validar un camino nuevo de stock. |
+| **Anti-corruption layer (ACL)** | Adaptador que traduce el modelo del legado al de tu dominio. |
+| **Big-bang** | Corte único de sustitución, con migración concentrada. |
+| **Branch by abstraction** | Sustituir una implementación detrás de una interfaz en la rama principal. |
+| **Bus factor** | Personas que tendrían que faltar para perder el conocimiento crítico. |
+| **Deuda técnica** | Atajo o acumulación que genera interés: cambio más lento, más riesgo, más coste. |
+| **Dual-run** | Convivencia de camino viejo y nuevo, a veces comparando resultados. |
+| **Facade / proxy** | Punto que enruta tráfico hacia legado o sucesor. |
+| **Hotspot** | Módulo de cambio frecuente y alta complejidad. |
+| **Interés (deuda)** | Coste continuo de no pagar el principal. |
+| **Inventario legacy** | Maestro de existencias heredado; restricción típica de este cuaderno. |
+| **Principal (deuda)** | Esfuerzo estimado para retirar o reducir un ítem. |
+| **Read model** | Vista de consulta, a menudo por eventos o replicación. |
+| **Rehost** | Mover de infraestructura sin cambiar el diseño. |
+| **Replatform** | Cambiar plataforma (contenedores, base gestionada) con poco cambio de dominio. |
+| **Registro de deuda** | Lista viva con tipo, interés, evidencia y plan de pago. |
+| **Shadow traffic** | Copia de peticiones al sistema nuevo sin usarlo como respuesta oficial. |
+| **Strangler fig** | Modernización que crece alrededor del legado hasta retirar el viejo. |
+| **SKU piloto** | Subconjunto de catálogo para validar un camino nuevo de stock. |
 
 ## Lecturas recomendadas
 

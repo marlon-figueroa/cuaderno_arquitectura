@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 220" role="img" aria-labelledby="title desc">
+  <title id="title">Ciclo de una decision arquitectonica</title>
+  <desc id="desc">Contexto, alternativas, decision, consecuencias y revision en un ciclo</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6d7e"/>
+    </marker>
+    <style>
+      .t { font-family: Calibri, Arial, sans-serif; font-size: 13px; font-weight: bold; fill: #2c3e50; }
+      .s { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
+    </style>
+  </defs>
+  <rect x="16" y="70" width="88" height="70" rx="6" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="t" x="60" y="100" text-anchor="middle">Contexto</text>
+  <text class="s" x="60" y="118" text-anchor="middle">fuerzas</text>
+  <rect x="148" y="70" width="88" height="70" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="t" x="192" y="100" text-anchor="middle">Opciones</text>
+  <text class="s" x="192" y="118" text-anchor="middle">trade-offs</text>
+  <rect x="280" y="70" width="88" height="70" rx="6" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="t" x="324" y="100" text-anchor="middle">Decision</text>
+  <text class="s" x="324" y="118" text-anchor="middle">ADR</text>
+  <rect x="412" y="70" width="88" height="70" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="t" x="456" y="100" text-anchor="middle">Revision</text>
+  <text class="s" x="456" y="118" text-anchor="middle">fitness</text>
+  <path d="M 104 105 L 146 105" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arr)"/>
+  <path d="M 236 105 L 278 105" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arr)"/>
+  <path d="M 368 105 L 410 105" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arr)"/>
+  <path d="M 456 70 L 456 28 L 60 28 L 60 70" fill="none" stroke="#7f8c8d" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+  <text class="s" x="260" y="18" text-anchor="middle">el contexto cambia: se reabre o se sustituye</text>
+</svg>

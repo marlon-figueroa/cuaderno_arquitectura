@@ -129,7 +129,7 @@ Un modelo de error estable (`code`, `message`, `details`) es parte del contrato.
 
 La SPA y la app móvil no necesitan el mismo grafo de datos. GraphQL brilla cuando el consumidor **agrega** catálogo, precio, disponibilidad y *badges* de envío en una ronda, y cuando los equipos de cliente evolucionan pantallas más rápido que los recursos REST internos.
 
-```typescript
+```graphql
 # schema.graphql (extracto conceptual en el BFF)
 type Product {
   id: ID!
@@ -297,13 +297,9 @@ flowchart LR
     chkA --> invA
     chkA --> vendA
   end
-```
-
-```mermaid
-flowchart LR
   subgraph hub [Hub de integracion]
     chkB[Checkout]
-    busB[Hub eventos o broker]
+    busB[Hub eventos]
     payB[Pasarela]
     invB[Inventario]
     vendB[Vendedor]
@@ -344,7 +340,7 @@ async function handleVendorWebhook(evt: OrderPaidWebhook): Promise<void> {
 }
 ```
 
-No uses webhooks como cola interna entre tus propios servicios: perderás orden, *backpressure* y trazas. Para eso está el estilo del [Capítulo 4](capitulo_04.md). Los webhooks son el adaptador hacia **sistemas que no son tuyos**.
+No uses webhooks como cola interna entre tus propios servicios: perderás orden, *backpressure* y trazas. Para eso está el estilo del [Capítulo 4](capitulo_04.md). Los webhooks son el adaptador hacia **sistemas que no son tuyos**. Recibir esos POST con *burst* irregular es un candidato a runtime por invocación en el [Capítulo 7](capitulo_07.md); el contrato (firma, idempotencia, `eventId`) no cambia.
 
 ## 7. Anti-corruption layer hacia el inventario legacy
 
