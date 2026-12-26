@@ -6,6 +6,11 @@
 \definecolor{cuadernoH1}{HTML}{2C3E50}
 \definecolor{cuadernoH2}{HTML}{2980B9}
 \definecolor{cuadernoAccent}{HTML}{16A085}
+\definecolor{cuadernoMuted}{HTML}{5D6D7E}
+\definecolor{cuadernoPaper}{HTML}{F7F9FA}
+
+\usepackage{tikz}
+\usepackage{eso-pic}
 
 \AtBeginDocument{%
   \hypersetup{%
@@ -40,9 +45,88 @@
 \usepackage{caption}
 \captionsetup{font=small,labelfont=bf}
 
-% Portada e índice en páginas distintas
+% Portada, índice y contenido en páginas distintas
 \let\cuadernoTOC\tableofcontents
-\renewcommand{\tableofcontents}{\clearpage\cuadernoTOC}
+\renewcommand{\tableofcontents}{\clearpage\cuadernoTOC\clearpage}
+
+% Portada profesional a página completa (A4: 210 mm × 297 mm)
+\makeatletter
+\renewcommand{\maketitle}{%
+  \thispagestyle{empty}%
+  \AddToShipoutPictureFG*{%
+    \AtPageLowerLeft{%
+      \begin{tikzpicture}[x=1mm, y=1mm]
+        \fill[cuadernoPaper] (0, 0) rectangle (210, 297);
+        \fill[cuadernoH1] (0, 118) rectangle (210, 297);
+        \fill[cuadernoAccent] (0, 118) rectangle (4.2, 297);
+        \fill[cuadernoAccent] (0, 112) rectangle (210, 118);
+
+        % Motivo de capas (vistas de arquitectura)
+        \begin{scope}[shift={(138, 140)}]
+          \fill[white, opacity=0.10, rounded corners=0.6mm] (0, 36) rectangle (50, 44);
+          \fill[white, opacity=0.14, rounded corners=0.6mm] (6, 24) rectangle (50, 32);
+          \fill[cuadernoAccent, opacity=0.62, rounded corners=0.6mm] (12, 12) rectangle (50, 20);
+          \fill[white, opacity=0.20, rounded corners=0.6mm] (18, 0) rectangle (50, 8);
+        \end{scope}
+
+        \node[anchor=west, inner sep=0, text=white!78]
+          at (22, 272)
+          {\fontsize{9.5}{12}\selectfont\addfontfeature{LetterSpace=16}DOCUMENTO TÉCNICO  ·  12 CAPÍTULOS};
+
+        \draw[white, opacity=0.28, line width=0.5pt] (22, 263) -- (92, 263);
+
+        \node[anchor=north west, inner sep=0, text=white]
+          at (22, 254)
+          {\parbox{165mm}{%
+             \fontsize{34}{40}\selectfont\bfseries\raggedright
+             Cuadernillo de\\
+             Arquitectura\\
+             de Software}};
+
+        \node[anchor=north west, inner sep=0, text=white!90]
+          at (22, 200)
+          {\parbox{120mm}{%
+             \fontsize{14}{19}\selectfont
+             Guía práctica para arquitectos y desarrolladores}};
+
+        \node[anchor=north west, inner sep=0, text=white!72]
+          at (22, 180)
+          {\parbox{120mm}{%
+             \fontsize{11}{15}\selectfont
+             Principios, decisiones y práctica cloud-native,\\
+             de los fundamentos a la adopción.}};
+
+        \node[anchor=north west, inner sep=0, text=cuadernoH1]
+          at (22, 96)
+          {\fontsize{15}{19}\selectfont\bfseries \@author};
+
+        \node[anchor=north west, inner sep=0, text=cuadernoH2]
+          at (22, 84)
+          {\fontsize{12}{15}\selectfont Diciembre de 2026};
+
+        \node[anchor=north west, inner sep=0, text=cuadernoMuted,
+              text width=165mm, align=left]
+          at (22, 68)
+          {\fontsize{10.5}{14}\selectfont
+           Fundamentos · Decisiones · Integración · Cloud-native\\
+           Seguridad · Observabilidad · Modernización};
+
+        \draw[cuadernoH1, opacity=0.16, line width=0.4pt] (22, 24) -- (188, 24);
+
+        \node[anchor=west, inner sep=0, text=cuadernoMuted]
+          at (22, 16)
+          {\fontsize{9}{11}\selectfont 12 capítulos  ·  Marketplace B2C como caso continuo};
+
+        \node[anchor=east, inner sep=0, text=cuadernoMuted]
+          at (188, 16)
+          {\fontsize{9}{11}\selectfont Licencia CC-BY-4.0};
+      \end{tikzpicture}%
+    }%
+  }%
+  \null
+  \clearpage
+}
+\makeatother
 
 \AtEndPreamble{%
   \IfFontExistsTF{Calibri}{%

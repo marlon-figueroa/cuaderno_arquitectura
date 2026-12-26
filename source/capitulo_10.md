@@ -23,7 +23,7 @@ Al terminar este capítulo deberías poder:
 
 El marketplace B2C del Capítulo 1 —SPA, API, PostgreSQL, cola, worker, pasarela— falla de formas **parciales**: el catálogo responde, el cobro no; la API acepta el pedido, el correo no sale; el Circuit Breaker se abre y el usuario ve un mensaje genérico. Sin las tres señales, cada equipo mira su caja y declara “en mi lado está verde”.
 
-![Figura 10 — Logs, metricas y trazas convergen en correlacion (traceId, pedido, usuario) y alimentan SLI, SLO y SLA.](imagenes/fig10_pilares_observabilidad.svg)
+![Figura 10.1 — Logs, metricas y trazas convergen en correlacion (traceId, pedido, usuario) y alimentan SLI, SLO y SLA.](imagenes/fig10_pilares_observabilidad.svg)
 
 ### Las tres señales
 
@@ -165,6 +165,8 @@ El SLO se revisa con producto: un 99,99 % en un servicio que depende de una pasa
 
 El SLA con un vendedor grande (“la comisión se liquida en 48 h”) es un contrato. El SLO interno de liquidación puede ser 24 h al 99 %. Operaciones alerta por el SLO, no cuando el abogado ya tiene un incumplimiento. El Capítulo 9 añade SLA implícitos legales (plazos de respuesta a derechos GDPR): también merecen SLI (tiempo hasta exportar el expediente), no solo un buzón de correo.
 
+> **Detén y diseña.** Redacta el SLI de cobro en una fórmula (`éxitos / (éxitos + fallos de infra)`). ¿El “sin stock” entra en el denominador? Justifica en una línea.
+
 ## 4. Circuit Breaker, eventos y señales que deben existir
 
 El Capítulo 1 presentó el Circuit Breaker; el 4, la arquitectura orientada a eventos. Este capítulo dice **qué hay que ver** cuando esos patrones actúan. Un patrón sin métricas es un rumor.
@@ -241,6 +243,25 @@ En un marketplace, Checkout no posee la pasarela ni el consumidor de envíos. Un
 
 El productor publica el contrato; el consumidor verifica que aún puede leerlo. Eso es calidad de **integración** sin un entorno gigante en cada PR. Complementa, no sustituye, un test de staging contra la pasarela **sandbox**.
 
+```json
+{
+  "$id": "https://marketplace.example/events/OrderPaid/v1",
+  "type": "object",
+  "required": ["orderId", "traceId", "name", "occurredAt"],
+  "properties": {
+    "orderId": { "type": "string", "minLength": 1 },
+    "traceId": { "type": "string", "minLength": 1 },
+    "name": { "const": "OrderPaid" },
+    "email": { "description": "prohibido: PII en el bus" }
+  },
+  "additionalProperties": true
+}
+```
+
+El CI del consumidor falla si falta `traceId` o si aparece `email`. Eso es el contrato del [Capítulo 5](capitulo_05.md) aplicado a eventos.
+
+> **Detén y diseña.** Nombra un campo que **rompería** el contrato de `OrderPaid` si lo quitas mañana (`traceId`, `orderId`, `name`) y quién es el consumidor que fallaría.
+
 ### Canary, feature flags y observabilidad
 
 Un flag `new_tax_engine` sin métrica `checkout_success{flag}` es un experimento ciego. El diseño incluye dimensión de flag en el SLI (baja cardinalidad: `on`/`off`). El rollback es una decisión de presupuesto de error, no de opinión en el chat.
@@ -261,6 +282,18 @@ Reglas de diseño del experimento:
 - Observabilidad lista *antes*: tablero de la sección 7 abierto, traces muestreadas al 100 % durante el ejercicio.
 - Resultado: el breaker no existía, el umbral era inútil, o la alerta no disparó. Eso entra en el backlog (y en el modelo STRIDE categoría D).
 
+Ficha de experimento (rellénala en el laboratorio, paso 6):
+
+| Campo | Ejemplo (pasarela lenta en staging) |
+|-------|-------------------------------------|
+| **Hipótesis** | Con +3 s de latencia sandbox, el breaker abre y no se marca `Pagado` |
+| **Inyección** | Delay en el *stub* de Payments; no en la pasarela real |
+| **Alcance** | Staging, 10 min, tráfico sintético |
+| **Métricas guarda** | `checkout_success`, pods de checkout, errores 5xx |
+| **Criterio de aborto** | `checkout_success` < 80 % o más de 10 min |
+| **Resultado esperado** | Fail-fast; traza sin `order.paid`; alerta de breaker |
+| **Aprendizaje** | Umbral, timeout o alerta que faltaba (backlog) |
+
 Caos ligero **no** incluye técnicas de ataque, saturación de terceros reales ni evasión de controles. La pasarela de producción no es un objeto de laboratorio.
 
 ## 7. Tablero mínimo y alertas del marketplace
@@ -275,6 +308,17 @@ Un tablero que no cabe en una pantalla no se usa en un incidente. El mínimo via
 6. **Seguridad operativa** (enlace con Capítulo 9): callbacks de pago rechazados, picos de 401/403, no un IDS improvisado.
 
 Alertas por **síntoma** (el usuario no cobra, el correo no sale, el breaker está abierto más de N minutos), no por causa primaria incierta (CPU 70 %). Cada alerta tiene runbook de una página: qué SLO toca, qué traza buscar, cuándo escalar a la pasarela, cuándo rollback.
+
+Consulta mínima del panel 1 (PromQL conceptual; el nombre de la métrica es tuyo):
+
+```promql
+# SLI de cobro: ratio de éxitos en 5 m (baja cardinalidad)
+sum(rate(checkout_requests_total{result="ok"}[5m]))
+/
+sum(rate(checkout_requests_total[5m]))
+```
+
+Sustituye el nombre por el de tu instrumento. Lo que importa es el **ratio**, no un umbral de CPU. Un Log Insights equivalente: cuenta de `event=checkout_failed` correlacionada por `traceId`, no un grep de “error” en texto libre.
 
 Soporte y producto pueden tener un tablero distinto: conversiones, funnels, tickets. No mezclar 40 gráficos. La arquitectura define las **señales de servicio**; negocio define las de funnel. El `orderId` las une.
 
@@ -326,7 +370,7 @@ Soporte y producto pueden tener un tablero distinto: conversiones, funnels, tick
    Seis paneles o menos (sección 7). Para cada uno: consulta conceptual (no hace falta PromQL perfecto), umbral de alerta, síntoma de usuario.
 
 6. **Caos ligero en staging**  
-   Una hipótesis, el fallo inyectado (latencia de pasarela sandbox o pausa del worker), métricas de guarda y resultado esperado en breaker / DLQ / pedido no marcado pagado.
+   Rellena la **ficha** de la sección 6: hipótesis, inyección, alcance, métricas guarda, criterio de aborto, resultado esperado. Staging o sandbox; no cobros reales.
 
 ### Criterios de autoevaluación
 

@@ -36,7 +36,7 @@ La arquitectura **restringe** el diseño de seguridad: un callback de pago sin v
 
 ### Defensa en profundidad, no un control mágico
 
-![Figura 9 — Cuatro capas apiladas de defensa del checkout: cumplimiento y evidencia, zero trust entre servicios, shift-left en la cadena de suministro, y seguridad por diseño con STRIDE.](imagenes/fig09_defensa_checkout.svg)
+![Figura 9.1 — Cuatro capas apiladas de defensa del checkout: cumplimiento y evidencia, zero trust entre servicios, shift-left en la cadena de suministro, y seguridad por diseño con STRIDE.](imagenes/fig09_defensa_checkout.svg)
 
 Ninguna capa basta sola. STRIDE dice *qué* proteger; el shift-left reduce defectos; zero trust limita el movimiento entre servicios; el cumplimiento exige evidencia. Si una capa falla, las otras degradan de forma segura: fallar cerrado en cobros.
 
@@ -144,7 +144,25 @@ El artefacto de producción debe ser **trazable** (commit, pipeline, dependencia
 - **Mínimo en la imagen**: sin compiladores ni secretos de desarrollo; usuario no root.
 - **Proveedores**: SDK de pagos, IdP y correo son cadena. Contratos y procedimiento de incidente existen *antes* del primer cobro.
 
-El **CI** también es identidad privilegiada: mínimo privilegio, secretos de corta vida y pipelines de PR distintos de los de release.
+El **CI** también es identidad privilegiada: mínimo privilegio, secretos de corta vida y pipelines de PR distintos de los de release. Un gate mínimo, sin vendor concreto:
+
+```yaml
+# .github/workflows/security-gate.yml (extracto conceptual)
+name: security-gate
+on: [pull_request]
+jobs:
+  supply-chain:
+    steps:
+      - uses: actions/checkout@v4
+      - name: secret-scan
+        run: gitleaks detect --no-git --redact
+      - name: sca
+        run: npm audit --audit-level=high
+      - name: sast-checkout
+        run: semgrep --config p/owasp-top-ten src/checkout
+```
+
+El umbral es de **arquitectura**: `high` en SCA del SDK de pagos falla el merge; un hallazgo *info* en un linter de estilo no. El laboratorio (paso de evidencias) debe poder señalar este YAML o uno equivalente.
 
 ### Secretos
 

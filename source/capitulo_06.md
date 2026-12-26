@@ -135,6 +135,10 @@ flowchart LR
 
 La pregunta de diseño no es “¿Kubernetes sí o no?”. Es: **¿quién es dueño del *run*?** Si la respuesta es “cada squad con un *Deployment* y un SLO”, el orquestador es el lenguaje común. Si la respuesta es “un único artefacto en un PaaS”, quizá no necesitas exponer *pods* al equipo de checkout.
 
+**Un solo Deployment basta** cuando el monolito modular del [Capítulo 3](capitulo_03.md) aún comparte ciclo de vida, el pico se absorbe con réplicas de *ese* artefacto y no hay un SLO distinto para catálogo frente a checkout. Tres Deployments el día uno son el mismo error que microservicios prematuros: particionas operación antes de tener dolor de *release*. El laboratorio te pide justificar el recorte, no dibujar un clúster de catálogo.
+
+> **Detén y diseña.** Con el C4 del Capítulo 1: ¿cuántos Deployments justificas **hoy** (uno, dos, tres)? Escribe el dolor de *release* que te obliga a partir, o declara que un artefacto basta.
+
 ## 5. Kubernetes a nivel arquitectónico
 
 Este apartado nombra primitivas como **estructuras**, no como comandos. Un *cluster* es un conjunto de nodos que ejecutan *pods*. Tú no “eliges el nodo” salvo excepciones (GPU, *taints*); declaras el estado deseado y el plano de control converge.
@@ -234,6 +238,8 @@ Un **service mesh** (Istio, Linkerd, Cilium service mesh, etc.) inserta un plano
 
 También introduce: otra API, otra causa de latencia, certificados, políticas opacas y un equipo que debe entender el mesh **además** de la app. Muchos marketplaces operan años con Ingress, *timeouts* en el cliente HTTP, *probes* y un API Gateway. El mesh no es el siguiente paso obligatorio después de “ya tenemos Kubernetes”.
 
+> **Detén y diseña.** Si tu dolor actual es “no vemos trazas”, ¿invertirías primero en OpenTelemetry o en un sidecar? Una frase, con el coste que pagas.
+
 | Necesidad | ¿Mesh? | Alternativa más simple |
 |-----------|--------|------------------------|
 | TLS de borde | No | Ingress / Gateway |
@@ -262,7 +268,7 @@ Criterio de adopción: más de un puñado de servicios síncronos, requisito exp
 
 El [Capítulo 1](capitulo_01.md) distinguió vistas de módulos, de componentes y de **despliegue**. En contenedores, la vista de despliegue responde: qué imagen, cuántas réplicas, qué *Service*, qué datos, qué zona, qué *namespace*.
 
-![Figura 6 — El registro entrega imagenes por digest al cluster; Ingress y Services publican Web, API y Worker con probes; PostgreSQL y la cola viven como backing services.](imagenes/fig06_despliegue_contenedores.svg)
+![Figura 6.1 — El registro entrega imagenes por digest al cluster; Ingress y Services publican Web, API y Worker con probes; PostgreSQL y la cola viven como backing services.](imagenes/fig06_despliegue_contenedores.svg)
 
 ### Mapeo C4 contenedor → Kubernetes
 
@@ -408,6 +414,9 @@ Ese tipo no existe en Kubernetes: existe en tu cuaderno de decisiones. El orques
 5. **Mesh: sí o no**  
    Redacta un párrafo de decisión: con tres Deployments y una ACL, ¿mesh o no? Relaciónalo con mTLS y con reintentos idempotentes ([Capítulo 5](capitulo_05.md)).
 
+6. **HPA y PDB (opcional, recomendado si partiste el *run*)**  
+   Para catálogo y checkout: métrica de HPA (CPU, RPS o profundidad de cola) y un *PodDisruptionBudget* que no deje el checkout en cero pods durante un *drain*. Si dejaste **un** Deployment, explica por qué el HPA homogéneo te vale (o no).
+
 ### Criterios de autoevaluación
 
 - [ ] Ningún proceso de checkout guarda el carrito solo en memoria del pod.
@@ -415,8 +424,9 @@ Ese tipo no existe en Kubernetes: existe en tu cuaderno de decisiones. El orques
 - [ ] *Liveness* no depende del ERP legacy.
 - [ ] PostgreSQL y la pasarela están dibujados como backing services, no como “un contenedor más” sin matices.
 - [ ] La decisión de mesh nombra un coste (operación o latencia) además de un beneficio.
+- [ ] (Opcional) HPA/PDB distinguen catálogo de checkout, o justificas un solo Deployment.
 
-Entrega sugerida: `imagenes/lab06-despliegue.md` con Mermaid (puedes extender la figura 6) y una mini-ADR de “un Deployment frente a tres”.
+Entrega sugerida: `imagenes/lab06-despliegue.md` con Mermaid (puedes extender la figura 6.1) y una mini-ADR de “un Deployment frente a tres”.
 
 ### Ejemplo trabajado (referencia)
 

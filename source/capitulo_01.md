@@ -45,7 +45,7 @@ Las decisiones arquitectónicas son caras de deshacer porque afectan contratos e
 
 ### Analogía: cimentación, estructura y fachada
 
-![Figura 1 — Tres capas apiladas: la fachada (implementación) descansa sobre el esqueleto (diseño), que a su vez se apoya en la cimentación (decisiones arquitectónicas).](imagenes/fig01_capas_arquitectura.svg)
+![Figura 1.1 — Tres capas apiladas: la fachada (implementación) descansa sobre el esqueleto (diseño), que a su vez se apoya en la cimentación (decisiones arquitectónicas).](imagenes/fig01_capas_arquitectura.svg)
 
 Cambiar la fachada (refactor local) es habitual. Mover una pared (rediseñar un módulo) es posible con esfuerzo. Cambiar la cimentación (por ejemplo, de monolito a microservicios sin plan) puede equivaler a reconstruir.
 
@@ -70,7 +70,7 @@ Un mismo sistema se describe de varias maneras según la pregunta. Las **vistas*
 
 No hace falta documentar todo a la vez. Para un cuaderno o un proyecto pequeño, suele bastar con **contexto + contenedores + decisiones clave**.
 
-![Figura 2 — Tres vistas del mismo sistema: módulos (estructura de código), componentes y conectores (comportamiento e integración) y despliegue (dónde corre cada pieza).](imagenes/fig02_vistas_arquitectura.svg)
+![Figura 1.2 — Tres vistas del mismo sistema: módulos (estructura de código), componentes y conectores (comportamiento e integración) y despliegue (dónde corre cada pieza).](imagenes/fig02_vistas_arquitectura.svg)
 
 ### Introducción al modelo C4
 
@@ -350,14 +350,17 @@ Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en
 9. ¿Qué información mínima incluirías en una mini-ADR sobre elegir una base de datos?
 10. ¿Qué error común comete un equipo al elegir microservicios demasiado pronto?
 
-## Laboratorio práctico: modelar un sistema que conoces
+## Laboratorio práctico: modelar el marketplace B2C (o un sistema que conoces)
 
-**Objetivo**: aplicar vistas, atributos de calidad y una decisión documentada sobre un sistema real (trabajo, proyecto universitario, side project o producto ficticio creíble).
+**Objetivo**: aplicar vistas, atributos de calidad y una decisión documentada. **Por defecto usa el marketplace B2C** de este cuaderno: así el C4, las ADRs y los laboratorios de los capítulos 2–12 hablan del mismo sistema. Si tu curso o equipo trabaja otro producto, aplica la misma plantilla y anótalo en la mini-ADR.
 
 ### Pasos
 
+0. **Caso**  
+   Elige **(A) marketplace B2C del cuaderno** (recomendado) o **(B)** un sistema real que conozcas. El resto de pasos no cambia.
+
 1. **C4 Nivel 1 — Contexto**  
-   Dibuja el sistema como una caja, al menos dos actores humanos o sistemas externos y relaciones etiquetadas (por ejemplo “compra”, “notifica”).
+   Dibuja el sistema como una caja, al menos dos actores humanos o sistemas externos y relaciones etiquetadas (por ejemplo “compra”, “notifica”). Si elegiste (A), parte del diagrama de ejemplo de más abajo.
 
 2. **C4 Nivel 2 — Contenedores**  
    Descompón en 2–4 contenedores (web, API, base de datos, worker, etc.). Indica tecnología aproximada si la conoces.
@@ -374,7 +377,8 @@ Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en
 - [ ] Cada contenedor tiene una responsabilidad que puedes explicar en una frase.
 - [ ] Los escenarios incluyen **medida** cuantitativa o criterio verificable.
 - [ ] La mini-ADR menciona al menos una alternativa descartada.
-- [ ] Identificas un trade-offs explícito (qué ganaste y qué perdiste).
+- [ ] Identificas un trade-off explícito (qué ganaste y qué perdiste).
+- [ ] Dejaste escrito si el caso es el marketplace del cuaderno u otro sistema.
 
 Entrega sugerida: sección en este cuaderno, wiki del equipo o archivo `imagenes/lab01-c4.md` con diagramas Mermaid (como en este capítulo).
 
@@ -401,7 +405,7 @@ flowchart LR
 
 **Mini-ADR**: se decide caché Redis para listados; se acepta eventual consistency en precios mostrados hasta 60 s; alternativa descartada: solo réplica de lectura (insuficiente en picos históricos).
 
-Usa este esquema como plantilla y sustituye por tu dominio real en el laboratorio.
+Si elegiste el caso (A), deja este C4 como base de los laboratorios siguientes. Si elegiste (B), sustituye actores y contenedores por los de tu dominio y no mezcles vocabulario del marketplace en las ADRs posteriores.
 
 ## Glosario
 

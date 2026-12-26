@@ -76,6 +76,14 @@ Cabe en la wiki junto a las mini-ADR. El dueño es del **problema**, no de la cu
 | **Qué no haremos** | Reescribir el legado entero; extraer microservicios de checkout |
 | **Estado** | Aceptada / en pago / diferida con fecha de revisión |
 
+Registro relleno (tres ítems del marketplace; el laboratorio pide el tuyo con la misma forma):
+
+| Ítem | Tipo | Interés actual | Evidencia | Pago propuesto | Estado |
+|------|------|----------------|-----------|----------------|--------|
+| Lectura SOAP de stock en el hilo de checkout | Arquitectónica | p95 arrastra al legado; 3 incidentes / 6 meses | Trazas; `LegacyStockClient` hotspot | Incremento 1: facade + SLO | En pago |
+| Credenciales del conector en `application.properties` | Seguridad | Rotación manual; hallazgo de auditoría abierto | Repo; bus factor = 1 | Almacén de secretos (Cap. 9) | Aceptada hasta sprint 14 |
+| Tests de checkout que pegan al ERP real | Pruebas | Freeze de campaña; PRs “mejor no tocar stock” | CI nightly rojo 40 % | Contract test + stub (Caps. 5 y 10) | Diferida; revisión post-11.11 |
+
 El **principal** es el coste de pagar; el **interés**, lo que ya pagas cada semana. Si el interés es bajo y estable, diferir es válido (documéntalo). Si crece con equipos, campañas o SKU, deja de ser prudente.
 
 Prácticas que evitan la culpa: hablar de **escenarios** del Capítulo 1 (“checkout p95 < 500 ms”), no de autores; separar deuda elegida (YAGNI) de heredada (SOAP del proveedor); reservar un **presupuesto** negociado (por ejemplo 15–20 % de capacidad) en lugar de esconderlo en “refactor”; no gamificar linters; revisar el registro en el mismo ritual que las ADR (Capítulo 2). Precisión: “este límite cuesta dos días por promoción y un incidente por trimestre” se puede priorizar. “Hay que reescribir todo” no.
@@ -135,7 +143,7 @@ Modernizar es un **portfolio de tácticas**, no un proyecto heroico. El *cuándo
 
 Fowler describe el **strangler fig** como una enredadera alrededor del árbol viejo: se intercepta tráfico, el legado sirve el resto, al final se retira. En el marketplace el árbol es el inventario y, a veces, trozos de catálogo.
 
-![Figura 11 — El trafico del marketplace pasa por un proxy: las lecturas piloto van al modulo nuevo y el resto sigue al inventario legado hasta que el dual-run se retira.](imagenes/fig11_strangler_legado.svg)
+![Figura 11.1 — El trafico del marketplace pasa por un proxy: las lecturas piloto van al modulo nuevo y el resto sigue al inventario legado hasta que el dual-run se retira.](imagenes/fig11_strangler_legado.svg)
 
 Piezas mínimas:
 
@@ -267,6 +275,15 @@ En el dual-run la superficie crece (Capítulo 9): no dejes escritura SOAP “por
 
 Replatform a un contenedor con probes (Capítulo 6) puede desbloquear el resto. Serverless (Capítulo 7) encaja en sombra o sync, no en el hilo del checkout si el cold start rompe el p95. Gobierno también es **no**: no extraer checkout “porque ya hay facade”, no abrir un frente de micro frontends en paralelo. Frase para producto: “si no pagamos lecturas de stock, el p95 del Capítulo 1 sigue inalcanzable y el error budget del 10 se quema en el 11.11”. El Capítulo 12 la empaqueta.
 
+## 7. Comunicar el plan (puente al Capítulo 12)
+
+El registro y el roadmap no son un Gantt interno. Antes de pedir capacidad, el mismo incremento se cuenta **dos veces** (el Capítulo 12 llama a esto relato dual):
+
+- **Negocio:** qué deja de doler (timeouts de stock, freeze de campaña), qué se recorta si no se paga, fecha de revisión. Nada de “replatform”.
+- **Operaciones:** SLI del camino viejo y del nuevo, flag de rollback, dual-run, quién pagina si divergen.
+
+Una diapositiva que mezcla “agilidad” con “PodDisruptionBudget” no convence a nadie. El laboratorio de este capítulo entrega el plan; el del 12 lo empaqueta con C4, ADRs y SLO. Si no puedes narrar el incremento 1 en diez líneas por audiencia, el roadmap aún es una lista de tickets.
+
 ## Resumen del capítulo
 
 1. La deuda es **interés que ya pagas**; la metáfora sirve con tipos, evidencia y plan de pago, no como insulto.
@@ -277,6 +294,7 @@ Replatform a un contenedor con probes (Capítulo 6) puede desbloquear el resto. 
 6. Extraer servicios es consecuencia del Capítulo 3, no el objetivo de este capítulo.
 7. El roadmap va por incrementos con criterio de salida; el big-bang concentra datos, operación y negocio en un corte difícil de revertir.
 8. Gobierno = ADR + registro + SLO/runbook + seguridad + capacidad. Sin retiro del camino viejo, solo hay más superficie.
+9. El plan se comunica en relato dual (negocio y operaciones); el Capítulo 12 empaqueta C4, ADR y SLO.
 
 ## Preguntas de repaso
 

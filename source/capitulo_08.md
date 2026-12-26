@@ -30,7 +30,7 @@ La pregunta arquitectónica no es “¿qué modelo es más inteligente?”. Es:
 - ¿La verdad vive en el modelo o en **sistemas de registro** (pedidos, precios, políticas)?
 - ¿Quién responde cuando el modelo se equivoca: un fallback clásico, un humano, o el silencio?
 
-![Figura 8 — Cuatro capas de una capacidad de IA: experiencia, orquestación (RAG y agentes), modelos e inferencia, datos y evaluación.](imagenes/fig08_capas_capacidad_ia.svg)
+![Figura 8.1 — Cuatro capas de una capacidad de IA: experiencia, orquestación (RAG y agentes), modelos e inferencia, datos y evaluación.](imagenes/fig08_capas_capacidad_ia.svg)
 
 Si saltas las capas de abajo, obtienes una demo. Si saltas la de experiencia, obtienes un *notebook* que nadie usa. El resto del capítulo recorre las capas con el marketplace como hilo: **búsqueda** (encontrar un SKU o una política) y **soporte** (resolver un “¿dónde está mi pedido?”).
 
@@ -136,6 +136,8 @@ sequenceDiagram
 
 Muchos “fallos del modelo” son de índice: política de 2019 aún publicada; *chunking* que omite la excepción de electrónicos; top-K enorme (ruido y coste) o minúsculo (falta el párrafo); tickets crudos con PII en el siguiente contexto. Mitigaciones: CMS como registro, *ttl*, partir por sección, híbrido + filtros IAM, índices separados (sección 6). RAG es **integración** (Capítulo 5) más **búsqueda** más un LLM; el modelo es lo más visible y, a menudo, lo menos decisivo para el hecho.
 
+> **Detén y diseña.** Nombra **un** hecho del marketplace que el modelo no puede afirmar sin RAG o herramienta (precio, stock, plazo, reembolso) y de dónde lo leerías.
+
 ## 4. Agentes con herramientas y humano-en-el-bucle
 
 Un **agente** no es un LLM con personalidad. Es un bucle: observar → decidir una **herramienta** o una respuesta final → ejecutar → observar de nuevo, con un **presupuesto** de pasos, tiempo y dinero. Las herramientas son funciones con esquema (nombre, parámetros, autorización), no “el modelo navega por internet a ver qué pasa”.
@@ -233,6 +235,8 @@ Evaluar agentes exige **tareas**, no frases: “el comprador pide devolución de
 
 El Capítulo 10 cubre el *stack*. Para modelos añade: `modelId`, `promptTemplateVersion`, `indexVersion`, `toolAllowlistVersion`; latencia de *retrieval* / inferencia / herramientas / HITL; tokens, pasos y cache de embeddings; *thumbs*, edición humana y repetición; denegaciones y redacciones; deriva de consultas que rompe el golden set. El *rollback* revierte **plantilla + índice + allowlist + modelo** juntos.
 
+> **Detén y diseña.** Escribe **un** caso del golden set donde la respuesta correcta es abstenerse o escalar. Si no se te ocurre, tu evaluación aún es un demo.
+
 ## 6. Riesgos: alucinación, coste, privacidad, vendor lock-in
 
 Los riesgos no se “aceptan en el *prompt* de sistema”. Se **colocan** en la estructura.
@@ -293,6 +297,27 @@ Dos capacidades, sin dibujar un “cerebro”.
 
 **Soporte asistido.** Objetivo: el 40 % de “estado de pedido” y citar políticas, no sustituir disputas. Contenedores: canal, orquestador caliente (el cold start del primer turno suele ser inaceptable), retriever de ayuda, adaptadores a pedidos/tickets, cola HITL, traces hacia el Capítulo 10. El checkout **no** espera al agente: la automatización vive al lado del dinero, no encima.
 
+```mermaid
+flowchart TB
+  comprador[Comprador]
+  spa[SPA / widget]
+  orch[Orquestador IA]
+  ret[Retriever]
+  idx[(Indice politicas o catalogo)]
+  apiPed[API pedidos]
+  apiStock[StockPort]
+  llm[LlmClient]
+  hitl[Cola HITL]
+  comprador --> spa --> orch
+  orch --> ret --> idx
+  orch --> apiPed
+  orch --> apiStock
+  orch --> llm
+  orch --> hitl
+```
+
+El orquestador **no** abre SQL al monolito ni llama a la pasarela. Lee hechos por API (`getOrder`, `StockPort`); el índice no declara stock. Si eliges búsqueda en el laboratorio, el mismo dibujo vale: `idx` es el índice híbrido BM25+ANN y el LLM, si existe, solo reformula la consulta.
+
 Herencia: el agente es un servicio con límite (Cap. 3); propuestas e *index built* son eventos idempotentes (Cap. 4); inferencia online caliente en contenedor y *embeddings* en *batch* (Cap. 6–7); identidad y *prompt injection* (Cap. 9); SLOs y trazas también para *retrieval* (Cap. 10). Meter el SDK del LLM en el monolito de pedidos acopla el **ledger** a un generador no determinista: esa es la decisión que este capítulo pide evitar por escrito.
 
 ## Resumen del capítulo
@@ -342,6 +367,9 @@ Herencia: el agente es un servicio con límite (Cap. 3); propuestas e *index bui
 6. **Riesgos**  
    Una mitigación concreta por alucinación, coste, privacidad y lock-in. Nada de “ya lo veremos”.
 
+7. **Mini-ADR**  
+   Adapta la plantilla de la sección 6 a **tu** capacidad (búsqueda o soporte): contexto, decisión, alternativas, consecuencias, estado.
+
 ### Criterios de autoevaluación
 
 - [ ] El escenario incluye **medida** (p95, coste o tasa de escalado), no solo “debe ser inteligente”.
@@ -351,6 +379,7 @@ Herencia: el agente es un servicio con límite (Cap. 3); propuestas e *index bui
 - [ ] Las herramientas (si las hay) pasan por `AuthContext`; no hay “refund” directo del modelo.
 - [ ] Las versiones de prompt, índice y modelo se nombran como unidad de *release*.
 - [ ] El diseño no introduce usos peligrosos ni herramientas fuera del dominio comercio/soporte/búsqueda.
+- [ ] Hay una mini-ADR con alternativa descartada (no solo la lista de riesgos).
 
 Entrega sugerida: sección en el cuaderno con diagrama de contenedores y la mini-ADR de la sección 6 adaptada a tu capacidad.
 
@@ -370,7 +399,9 @@ Entrega sugerida: sección en el cuaderno con diagrama de contenedores y la mini
 
 **Riesgos**: alucinación → estado solo de `getOrder`; coste → clasificador “tracking vs otros” y caché de políticas; privacidad → el *prompt* lleva `orderId` y estado, no la dirección completa; lock-in → `LlmClient` interno, índice reconstruible.
 
-Contenedores: widget → orquestador → API de pedidos, índice de ayuda y cola HITL. Sustituye por búsqueda si esa es tu elección: el índice de catálogo es la verdad de SKU y el LLM, si existe, solo reformula la consulta.
+Contenedores: widget → orquestador → API de pedidos, índice de ayuda y cola HITL.
+
+**Si eliges búsqueda (variante del mismo lab):** consulta → clasificador léxica/abierta → BM25+*facets* o embedding contra índice batch de fichas, con filtro de stock y visibilidad. El LLM **no** lista SKUs: reformula solo si el retriever vuelve vacío. Fallback: búsqueda léxica. Golden set adverso: consulta que pide un producto que no existe; la UI no debe inventar un nombre. Mini-ADR: índice híbrido como sistema de registro de SKU; alternativa “LLM genera el listado” descartada.
 
 ## Glosario
 

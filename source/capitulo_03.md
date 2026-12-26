@@ -33,7 +33,7 @@ Un equipo de seis puede tener **límites de módulo** excelentes y un solo despl
 
 El caso conductor sigue siendo el **marketplace B2C** del Capítulo 1: compradores, vendedores externos, pasarela de pago, inventario legacy y soporte. Aquí no rediseñamos el producto; partimos el **interior** de esa caja.
 
-![Figura 3 — Tres puntos del espectro: un proceso con codigo mezclado, un proceso con limites de modulo, y varios servicios con datos propios.](imagenes/fig03_espectro_despliegue.svg)
+![Figura 3.1 — Tres puntos del espectro: un proceso con codigo mezclado, un proceso con limites de modulo, y varios servicios con datos propios.](imagenes/fig03_espectro_despliegue.svg)
 
 Importan cuatro independencias: **despliegue**, **fallo**, **escala** y **equipo**. Microservicios las maximizan a costa de red y operación; el monolito las minimiza a cambio de simplicidad; el modular intenta las de cambio y equipo sin pagar aún proceso y red. Un p95 de búsqueda “menor que 400 ms” (Capítulo 1) no exige servicios: a menudo basta caché y un módulo de catálogo. Un escenario de **disponibilidad de cobro** sí empuja a aislar la pasarela, primero como módulo y después, si duele, como servicio. Escribe el escenario antes de dibujar cajas.
 
@@ -196,7 +196,27 @@ flowchart TB
 
 Las flechas de checkout hacia catálogo y pagos son **llamadas in-process**. El inventario legacy sigue fuera (C4 de contexto). El worker de notificaciones puede ser el segundo contenedor del Capítulo 1; lo modular es que checkout **no** abre SMTP.
 
-Sin dientes (ArchUnit o import-linter, CI que falle ante `JOIN listings` en pedidos, CODEOWNERS, mini-ADR del Capítulo 2 sobre transacciones cruzadas) el modular regresa al lodazal en un trimestre. Con dientes, muchos productos **nunca** necesitan el siguiente paso: eso es una decisión válida, no una etapa incompleta.
+Sin dientes el modular regresa al lodazal en un trimestre. Los dientes no son un framework: son **reglas que fallan en CI**.
+
+```ini
+# .importlinter (extracto): checkout no importa el modelo relacional de catalogo
+[importlinter:contract:checkout-catalog]
+name = Checkout habla a catalogo solo por CatalogModuleApi
+type = forbidden
+source_modules =
+    marketplace.checkout
+forbidden_modules =
+    marketplace.catalog.tables
+    marketplace.catalog.models
+```
+
+```
+# CODEOWNERS: un PR que toca dos módulos pide dos dueños
+/src/catalog/**   @catalog-squad
+/src/checkout/**  @commerce-squad
+```
+
+Un test de arquitectura (ArchUnit, dep-cruiser o equivalente) y una mini-ADR del Capítulo 2 sobre transacciones cruzadas cierran el mismo contrato. Con dientes, muchos productos **nunca** necesitan el siguiente paso: eso es una decisión válida, no una etapa incompleta.
 
 ## 5. Microservicios: dominio, datos y Conway
 

@@ -15,6 +15,7 @@ Al terminar este capítulo deberías poder:
 - Completar un **checklist de adopción** que cubre contexto, atributos, estilo, integración, cloud, seguridad y observabilidad.
 - Presentar la misma decisión en dos relatos: uno para **negocio** (opciones, riesgo, coste de espera) y otro para **operaciones** (SLO, rollback, dual-run).
 - Entregar un **paquete de arquitectura** mínimo (C4, ADRs, SLO, riesgos) sobre un caso propio y cerrar el cuaderno con hábitos de mantenimiento, no con un certificado.
+- **Mantener el paquete vivo**: sustituir ADRs, revisar SLOs y deuda, y no tratar el cierre como un certificado.
 
 ## 1. Cómo usar este cierre: del mapa al caso
 
@@ -35,7 +36,7 @@ flowchart LR
 
 El artefacto no es un PowerPoint de principios: es un **paquete** de wiki (C4, tres ADR, SLO, riesgos y deuda). La figura lo resume; el laboratorio lo pide entero.
 
-![Figura 12 — Tres casos del marketplace alimentan el mismo paquete minimo: vistas C4, ADRs, SLOs y riesgos con rollback.](imagenes/fig12_paquete_arquitectura.svg)
+![Figura 12.1 — Tres casos del marketplace alimentan el mismo paquete minimo: vistas C4, ADRs, SLOs y riesgos con rollback.](imagenes/fig12_paquete_arquitectura.svg)
 
 ### Qué se reutiliza de cada parte del cuaderno
 
@@ -176,6 +177,25 @@ El caso **depende** del Capítulo 11: sin facade, el asistente inventa stock o s
 - *Consecuencias*: corpus sucio (deuda de datos); error budget de calidad de respuesta; el inventario sigue maestro.
 
 Deuda nueva: corpus sin dueño, prompts en un wiki, tokens sin presupuesto, pausar el strangler “porque ahora hay IA”. El Capítulo 2 debe impedir que el hype cancele el retiro del SOAP.
+
+```mermaid
+flowchart LR
+  comprador[Comprador]
+  spa[SPA]
+  orch[Orquestador soporte]
+  ret[Retriever politicas]
+  stock[StockPort / facade]
+  pedidos[API pedidos]
+  cms[(CMS politicas)]
+  hitl[HITL]
+  comprador --> spa --> orch
+  orch --> ret --> cms
+  orch --> stock
+  orch --> pedidos
+  orch --> hitl
+```
+
+**ADR-04 (IA de soporte, extracto).** *Contexto*: cola de “¿dónde está mi pedido?” y presión por un LLM en checkout. *Decisión*: RAG de políticas + herramientas de **lectura** (`getOrder`, `StockPort`); búsqueda semántica de catálogo fuera del cobro; nada de LLM en precio ni reserva. *Alternativas*: chatbot genérico del proveedor; agente con `executeRefund`. *Consecuencias*: el facade del Capítulo 11 es prerrequisito; SLO de “respuesta con cita”; corpus con dueño. *Estado*: aceptada. Sustituye a cualquier “demo de checkout inteligente”.
 
 ## 5. Checklist de adopción
 
@@ -353,6 +373,8 @@ Sustituye recambios por tu dominio; no dejes el ERP como “sistema X” sin dec
 | **Sustituida (ADR)** | Estado de una decisión que ya no rige; el caso 2 sustituye parte del caso 1. |
 | **Time-to-market** | Tiempo hasta una entrega con valor; atributo que suele mandar en el MVP. |
 | **Tool (agente)** | Capacidad acotada que un orquestador de IA puede invocar (leer pedido, no reembolsar). |
+| **Outbox** | Tabla transaccional de eventos a publicar; evita doble escritura pedido/broker (Capítulo 4). |
+| **Consistencia eventual** | Los réplicas o consumidores convergen; la UI debe decir qué aún no es definitivo. |
 
 ## Lecturas recomendadas
 

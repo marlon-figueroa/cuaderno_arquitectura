@@ -104,7 +104,7 @@ En **publicación/suscripción** un broker entrega el mensaje a los suscriptores
 
 Un **log** (el modelo de Kafka y similares) persiste la secuencia. Cada consumidor guarda un **offset**. Puedes reconstruir una proyección de “pedidos pagados por vendedor” desde cero. Encaja con integraciones que deben **ponerse al día**, auditorías y varios consumidores independientes del mismo hecho `OrderPaid`.
 
-![Figura 4 — Pub/sub entrega en fan-out con poca retencion; el log guarda la secuencia y cada consumidor avanza su offset.](imagenes/fig04_pubsub_vs_log.svg)
+![Figura 4.1 — Pub/sub entrega en fan-out con poca retencion; el log guarda la secuencia y cada consumidor avanza su offset.](imagenes/fig04_pubsub_vs_log.svg)
 
 | Criterio | Pub/sub (colas / topics volatiles) | Log de eventos |
 |----------|------------------------------------|----------------|
@@ -115,6 +115,15 @@ Un **log** (el modelo de Kafka y similares) persiste la secuencia. Cada consumid
 | Uso típico en el marketplace | Correos, webhooks de “aviso” | `OrderPaid` para envíos, comisiones, analítica |
 
 No necesitas un log el día uno del monolito modular. Un outbox a una cola durable ya desacopla SMTP. El log aparece cuando **varios consumidores** deben leer la misma historia y **reconstruir** estado. Elegir Kafka “por si acaso” es el YAGNI del Capítulo 1 aplicado a infraestructura.
+
+```mermaid
+flowchart TD
+  q{Varios consumidores deben reconstruir la misma historia?}
+  q -->|No: un aviso, un mail| pub[Cola o pub/sub durable]
+  q -->|Si: envios + comisiones + analitica de OrderPaid| log[Log con offset]
+  pub --> yagni[Outbox a una cola basta en el monolito modular]
+  log --> replay[Replay y grupos de consumidores]
+```
 
 ### Event sourcing no es obligatorio
 
@@ -180,6 +189,18 @@ async function chargeOrder(cmd: ChargeCommand, store: PaymentStore, gateway: Pay
 ```
 
 Los consumidores de `OrderPaid` también: insertar un `shipment` con clave `orderId` (unique) o guardar `processed_events`. Sin eso, dos entregas = dos manifiestos de envío.
+
+```sql
+-- Consumidor de envíos: la segunda entrega del mismo orderId no crea otro manifiesto
+INSERT INTO shipments (order_id, status)
+VALUES ('8891', 'scheduled')
+ON CONFLICT (order_id) DO NOTHING;
+
+-- Tabla de procesados si el efecto no tiene unique natural
+INSERT INTO processed_events (idempotency_key, consumer)
+VALUES ('order_8891_paid', 'shipping')
+ON CONFLICT (idempotency_key, consumer) DO NOTHING;
+```
 
 ### Orden: global es un mito útil
 
@@ -355,6 +376,8 @@ Guía corta:
 - Legado de inventario: anti-corruption layer; no publiques los eventos **del legado** como si fueran tuyos; traduce a `StockCommitted` propio.
 - Modernizar el maestro de stock o partir el lodazal histórico es Capítulo 11, no una cola nueva.
 
+**ADR-018 sustituida.** El Capítulo 2 dejó el cobro síncrono y el stock “abierto”. Tras las secciones 1 y 5, el registro vigente es: reservar stock **antes** de capturar; `OrderPaid` (outbox) para correo, envío y comisión. La versión del Capítulo 2 no se borra: queda **sustituida**, con el motivo “el invariante no vender de más no admite aplazamiento opaco”. El laboratorio de abajo te pide reescribir esa ADR.
+
 ## Resumen del capítulo
 
 1. Síncrono y asíncrono se eligen por **respuesta al usuario**, **acoplamiento temporal** e invariantes; no por catálogo de tecnología.
@@ -454,7 +477,7 @@ sequenceDiagram
 
 **Fallos:** pasarela 503 → breaker abre, 503 controlado al comprador, sin pedido pagado. SMTP caído → outbox reintenta, comprador ya vio 200. JSON sin `orderId` → DLQ inmediata y alerta. Legado lento → timeout del adaptador, no se cobra.
 
-**Mini-ADR:** se reserva stock **antes** de capturar (alternativa descartada: cobrar primero y vender de más); se prioriza consistencia de inventario frente a disponibilidad de checkout cuando el legado no responde.
+**Mini-ADR (ADR-018 sustituida):** se reserva stock **antes** de capturar (alternativa descartada: cobro síncrono y reserva asíncrona con compensación, que era la hipótesis provisional del Capítulo 2). Se prioriza consistencia de inventario frente a disponibilidad de checkout cuando el legado no responde. Estado: **aceptada**; la ADR-018 del Capítulo 2 queda en el registro como sustituida, no borrada.
 
 ## Glosario
 

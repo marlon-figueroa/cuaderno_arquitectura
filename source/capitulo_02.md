@@ -274,7 +274,7 @@ Toda ADR de verdad acepta algo. Esa es **deuda deliberada**: se nombra, se fecha
 
 La **deuda accidental** aparece cuando nadie escribió el trade-off: un atajo en un viernes que se volvió plataforma. El gobierno no la elimina; la hace visible en el mismo registro.
 
-![Figura 3 — Ciclo de una decision: contexto, opciones, ADR y revision; el contexto nuevo reabre el ciclo.](imagenes/fig02_ciclo_adr.svg)
+![Figura 2.1 — Ciclo de una decision: contexto, opciones, ADR y revision; el contexto nuevo reabre el ciclo.](imagenes/fig02_ciclo_adr.svg)
 
 ## 6. Registro, visibilidad y anti-patrones
 
@@ -332,12 +332,14 @@ Ya desarrollada en la sección 4. Sigue siendo el ejemplo de rendimiento vs. fre
 
 ### ADR-018 Checkout síncrono con eventos de notificación
 
-- **Contexto:** el cobro debe ser inmediato para el comprador; el correo y el aviso al vendedor pueden esperar; el inventario legacy es frágil.
-- **Decisión:** cobro síncrono con la pasarela (timeout estricto); `OrderPlaced` a una cola para notificaciones y para reserva de stock asíncrona con compensación (detalle en Capítulo 4).
-- **Alternativa descartada:** todo el checkout por eventos (peor UX de “¿se cobró?”).
-- **Consecuencia:** hay un camino síncrono crítico y un camino asíncrono que debe ser idempotente.
+**Estado: provisional.** El Capítulo 4 la **sustituye** cuando fija el invariante de stock. Aquí solo acota UX de cobro frente a notificaciones.
 
-Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 3 decidirá si viven en un monolito modular; el 5, cómo se exponen.
+- **Contexto:** el cobro debe ser inmediato para el comprador; el correo y el aviso al vendedor pueden esperar; el inventario legacy es frágil.
+- **Decisión (Cap. 2):** cobro síncrono con la pasarela (timeout estricto); `OrderPlaced` a una cola para notificaciones. La reserva de stock se **deja abierta**: asíncrona con compensación es una hipótesis, no el diseño final.
+- **Alternativa descartada:** todo el checkout por eventos (peor UX de “¿se cobró?”).
+- **Consecuencia:** hay un camino síncrono crítico (cobro) y un camino asíncrono (correo, aviso al vendedor). **No cierres stock aquí:** el Capítulo 4 decide si se reserva **antes** de capturar o se cobra y se compensa. Las ADRs no se borran: se sustituyen (sección 6).
+
+Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 3 decidirá si viven en un monolito modular; el 4, el orden cobro/stock; el 5, cómo se exponen.
 
 ## Resumen del capítulo
 
@@ -350,7 +352,7 @@ Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 3 decidirá si v
 7. Las fitness functions detectan deriva; no sustituyen el texto de la decisión.
 8. La deuda deliberada se nombra; la accidental se vuelve visible cuando se escribe el ADR tarde.
 9. Los ADRs no se borran: se deprecan o se sustituyen.
-10. El marketplace de este cuaderno arrastra ADR-010, ADR-012 y ADR-018 como hilo hacia los capítulos de estilo e integración.
+10. El marketplace arrastra ADR-010, ADR-012 y ADR-018 (esta última **provisional** hasta el Capítulo 4, donde se sustituye el orden cobro/stock).
 
 ## Preguntas de repaso
 
@@ -407,7 +409,7 @@ Entrega sugerida: `docs/adr/ADR-010.md`, `ADR-012.md`, `ADR-018.md` (o equivalen
 
 **ADR-010:** OIDC; alternativa usuarios locales; fitness: todas las rutas de checkout exigen JWT válido.
 
-**ADR-018:** cobro síncrono + `OrderPlaced` para mail y stock; alternativa checkout 100 % asíncrono rechazada por UX; deuda: saga de compensación se diseña en el Capítulo 4.
+**ADR-018 (provisional):** cobro síncrono + `OrderPlaced` para correo y aviso al vendedor; stock **no cerrado** (el Capítulo 4 sustituye esta ADR); alternativa checkout 100 % asíncrono rechazada por UX.
 
 Sustituye números y tecnologías por las de tu sistema real cuando hagas el laboratorio.
 

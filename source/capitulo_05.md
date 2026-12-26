@@ -121,6 +121,8 @@ paths:
 
 El mismo cuerpo + la misma clave = la misma respuesta. Un cuerpo distinto con la misma clave = conflicto. Sin esta regla, un doble clic en checkout duplica cobros.
 
+> **Detén y diseña.** Escribe la `Idempotency-Key` de `POST /v1/orders` en tu marketplace: qué incluye (`userId`, carrito, monto) y qué pasa si el segundo POST trae otro cuerpo. Una frase basta.
+
 ### Errores y compatibilidad de forma
 
 Un modelo de error estable (`code`, `message`, `details`) es parte del contrato. Cambiar `stock_insufficient` a `inventory.outOfStock` sin periodo de deprecación rompe *fronts* y partners. Los códigos HTTP comunican la clase (4xx cliente, 5xx servidor); el `code` de negocio permite ramificar sin *parsear* texto libre.
@@ -229,6 +231,8 @@ El **API Gateway** es el borde HTTP del sistema: TLS, autenticación, enrutado, 
 | Cabeceras de correlación | Decidir el transportista |
 
 El detalle de identidad, mTLS y secretos se profundiza en el [Capítulo 9](capitulo_09.md). Aquí basta: el gateway **aplica** política; no la inventa ad hoc por *endpoint*.
+
+> **Detén y diseña.** ¿El gateway de tu mapa calcula precios o stock? Si la respuesta es sí, esa regla debe bajar al dominio: anótalo como olor para el laboratorio.
 
 ### Backend for Frontend (BFF)
 
@@ -396,7 +400,7 @@ El [Capítulo 11](capitulo_11.md) retomará modernizar ese legado; aquí el obje
 
 Un marketplace B2C es un **ecosistema**: compradores, operadores, vendedores, pasarela de pago, a veces logística y antifraude. Cada partner es un *stakeholder* con contrato, SLA y amenaza (abuso de API, datos personales, PCI). La vista de contexto C4 del [Capítulo 1](capitulo_01.md) deja de ser un dibujo cuando esos bordes tienen versión, cuotas y *runbooks*.
 
-![Figura 5 — Consumidores (SPA, movil, partners) llegan al API Gateway; el dominio (catalogo, checkout, pedidos) se integra con inventario via ACL, pasarela de pago y vendedores.](imagenes/fig05_mapa_apis.svg)
+![Figura 5.1 — Consumidores (SPA, movil, partners) llegan al API Gateway; el dominio (catalogo, checkout, pedidos) se integra con inventario via ACL, pasarela de pago y vendedores.](imagenes/fig05_mapa_apis.svg)
 
 ### Pasarela de pago
 
@@ -475,6 +479,9 @@ Este mapa es el entregable del laboratorio: no es un inventario de microservicio
 5. **Mini-ADR de integración**  
    Elige un flujo (pago o “pedido pagado al vendedor”): punto a punto, hub o webhook. Usa los cinco campos del [Capítulo 1](capitulo_01.md). Incluye una alternativa descartada.
 
+6. **Contract test**  
+   Elige **un** contrato (Orders API, `OrderPaid` o el webhook del paso 5). Escribe 4–6 aserciones que el CI debería fallar si el productor o el consumidor se desvían: campo obligatorio, tipo, código de error de negocio, idempotencia. No hace falta una herramienta concreta (Pact, Schemathesis, JSON Schema): basta el esquema y las aserciones.
+
 ### Criterios de autoevaluación
 
 - [ ] Ningún contrato público comparte el modelo interno del ERP.
@@ -482,8 +489,9 @@ Este mapa es el entregable del laboratorio: no es un inventario de microservicio
 - [ ] El gateway no calcula precios ni stock.
 - [ ] Los webhooks de partner tienen identificador de evento y estrategia ante duplicados.
 - [ ] La mini-ADR nombra un trade-off (latencia percibida vs acoplamiento, o similar).
+- [ ] El contract test nombra productor, consumidor y al menos un fallo incompatible.
 
-Entrega sugerida: `imagenes/lab05-mapa-apis.md` con la tabla, un diagrama Mermaid (puedes partir de la figura 5) y la mini-ADR.
+Entrega sugerida: `imagenes/lab05-mapa-apis.md` con la tabla, un diagrama Mermaid (puedes partir de la figura 5.1) y la mini-ADR.
 
 ### Ejemplo trabajado (referencia)
 
@@ -496,6 +504,8 @@ Entrega sugerida: `imagenes/lab05-mapa-apis.md` con la tabla, un diagrama Mermai
 **ACL**: `offerId` mapea a material SAP; `availableForSale` proyectado desde tres estados de almacén; no se expone el centro logístico interno en la SPA.
 
 **Mini-ADR**: *Contexto*: el vendedor necesita saber el pedido pagado en menos de un minuto. *Decisión*: webhook `order.paid` firmado, reintentos 3 veces, idempotencia por `eventId`. *Alternativa descartada*: el vendedor hace *polling* cada 5 s (tumba Orders API). *Consecuencias*: eventual consistency; hay que operar DLQ de webhooks. *Estado*: aceptada.
+
+**Contract test (extracto):** productor = Orders; consumidor = worker de webhooks al vendedor. Falla el build si `eventId` o `orderId` faltan, si `amount.currency` no es ISO-4217, o si un segundo POST con la misma `Idempotency-Key` no es 200 con el mismo cuerpo.
 
 ## Glosario
 

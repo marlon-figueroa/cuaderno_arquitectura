@@ -35,7 +35,7 @@ En la práctica profesional, “serverless” se usa para tres cosas distintas. 
 
 FaaS y BaaS suelen ir juntos. Un checkout puede autenticar con un BaaS de identidad, ejecutar una función que reserva stock y dejar el motor de precios en un servicio contenedorizado. La arquitectura no es “todo Lambda” ni “todo Kubernetes”: es un **espectro de ejecución** con tres zonas de latencia y de estado.
 
-![Figura 7 — Tres zonas de cómputo para una petición del marketplace: borde (CDN y funciones), región (FaaS y contenedores) y origen de datos.](imagenes/fig07_espectro_ejecucion.svg)
+![Figura 7.1 — Tres zonas de cómputo para una petición del marketplace: borde (CDN y funciones), región (FaaS y contenedores) y origen de datos.](imagenes/fig07_espectro_ejecucion.svg)
 
 ### Responsabilidad y relación con estilos anteriores
 
@@ -284,6 +284,9 @@ Se revisa cuando cambia un atributo de calidad: un checkout global no se “pone
 5. **Golden path**  
    Propón tres plantillas de IDP (nombres y *defaults*: timeout, SLO, telemetría). Di cuál está prohibida en el camino de pago.
 
+6. **Mini-ADR de runtime y coste**  
+   Elige **una** capacidad (webhook, búsqueda o checkout). Redacta los cinco campos del [Capítulo 1](capitulo_01.md): runtime elegido, techo (timeout, memoria, réplicas o concurrencia) y **una** métrica de coste (GB-segundo, réplica 24/7 o invocaciones/mes). Alternativa descartada obligatoria.
+
 ### Criterios de autoevaluación
 
 - [ ] Ninguna capacidad crítica de pago tiene cold start en el clic del comprador.
@@ -292,6 +295,7 @@ Se revisa cuando cambia un atributo de calidad: un checkout global no se “pone
 - [ ] Hay un *batch* o job largo que **no** es una sola función de 40 minutos.
 - [ ] Cada elección cita un criterio de la sección 5 (no “nos gusta Kubernetes”).
 - [ ] Las tres plantillas de IDP tienen un default de observabilidad y un techo (timeout o réplicas).
+- [ ] La mini-ADR fija runtime, un límite operativo y una métrica de coste.
 
 Entrega sugerida: tabla en el cuaderno más un diagrama Mermaid de zonas (borde / región FaaS / región contenedor / origen).
 
@@ -335,6 +339,23 @@ flowchart LR
 ```
 
 **Coste (webhook)**: ~2e6 invocaciones/mes × 512 MB × 200 ms: línea barata frente a una réplica 24/7. **Coste (búsqueda)**: 3 000 qps durante 12 h; FaaS perdería en GB-segundo, gateway y cold start. **IDP**: plantillas `edge-static`, `event-function` (timeout 10 s, DLQ, sin VPC salvo excepción), `http-service` (mínimo 2 réplicas en checkout). Prohibido: `event-function` síncrono detrás del botón pagar.
+
+```yaml
+# Plantilla IDP event-function (defaults, no un producto)
+id: event-function
+runtime: faas
+defaults:
+  timeoutSeconds: 10
+  memoryMb: 512
+  concurrencyCeiling: 100
+  dlq: true
+  tracing: otel
+forbiddenIn:
+  - checkout.syncPath
+costMetric: gbSecondsPerMonth
+```
+
+**Mini-ADR (webhook de pasarela):** *Contexto*: picos irregulares, idempotencia por `eventId`, no hay SLO de p95 en el clic. *Decisión*: FaaS `event-function`, 512 MB, 10 s, DLQ. *Alternativa*: Deployment 24/7 (paga ocio). *Consecuencias*: cold start aceptable; techo de concurrencia en 11.11. *Estado*: aceptada.
 
 Sustituye números por los de tu pico real o por un pico hipotético documentado (fuente, estímulo, medida, como en el Capítulo 1).
 
