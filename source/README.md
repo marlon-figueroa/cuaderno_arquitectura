@@ -8,6 +8,7 @@ Raíz ejecutable del cuaderno: capítulos Markdown, metadatos, estilos y script 
 |------|-------------|
 | `capitulo_01.md` … `capitulo_12.md` | Contenido por capítulo (convención del índice) |
 | `imagenes/` | Figuras (`![descripción](imagenes/archivo.png)`) |
+| Bloques `mermaid` en `.md` | Se convierten a PNG en `build/diagramas/` al generar (requiere Node/`mmdc`) |
 | `metadata.yaml` | Metadatos Pandoc (título, autor, TOC) |
 | `styles.css` | Estilos para **salida HTML** |
 | `build/` | `maestro.md` y salidas generadas (ignoradas en git salvo `.gitkeep`) |

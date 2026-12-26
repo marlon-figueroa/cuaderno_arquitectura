@@ -30,8 +30,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_METADATA = SCRIPT_DIR / "metadata.yaml"
 DEFAULT_CSS = SCRIPT_DIR / "styles.css"
 DEFAULT_LATEX_HEADER = SCRIPT_DIR / "latex" / "cuaderno_header.tex"
+PUPPETEER_CONFIG = SCRIPT_DIR / "latex" / "puppeteer-config.json"
 BUILD_DIR = SCRIPT_DIR / "build"
+DIAGRAM_DIR = BUILD_DIR / "diagramas"
 MASTER_MD = BUILD_DIR / "maestro.md"
+MERMAID_BLOCK_RE = re.compile(r"```mermaid\n(.*?)```", re.DOTALL)
 
 LATEX_PACKAGES_HINT = (
     "collection-langspanish polyglossia fontspec xcolor hyperref bookmark "
@@ -99,6 +102,11 @@ def parse_args() -> argparse.Namespace:
         "--skip-latex-check",
         action="store_true",
         help="No comprobar lualatex antes de generar PDF",
+    )
+    parser.add_argument(
+        "--skip-mermaid",
+        action="store_true",
+        help="No convertir bloques mermaid a imagenes (quedan como codigo)",
     )
     return parser.parse_args()
 
@@ -238,6 +246,90 @@ def merge_chapters(
     return MASTER_MD
 
 
+def mmdc_extra_args() -> list[str]:
+    """Chrome del sistema (macOS) u omitir si no hay config."""
+    if PUPPETEER_CONFIG.is_file():
+        return ["-p", str(PUPPETEER_CONFIG)]
+    return []
+
+
+def run_mmdc(mmd_path: Path, out_path: Path) -> bool:
+    """Renderiza un .mmd a PNG con mmdc local o npx."""
+    extra = mmdc_extra_args()
+    base_args = [
+        "-i",
+        str(mmd_path),
+        "-o",
+        str(out_path),
+        "-b",
+        "white",
+        "-q",
+        *extra,
+    ]
+    commands = [
+        ["mmdc", *base_args],
+        ["npx", "-y", "@mermaid-js/mermaid-cli", *base_args],
+    ]
+    for cmd in commands:
+        try:
+            subprocess.run(
+                cmd,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if out_path.is_file():
+                return True
+        except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+            continue
+    return False
+
+
+def render_mermaid_blocks(md_path: Path, project_dir: Path) -> bool:
+    """Sustituye bloques ```mermaid por imágenes PNG para Pandoc PDF/HTML."""
+    text = md_path.read_text(encoding="utf-8")
+    if not MERMAID_BLOCK_RE.search(text):
+        return True
+
+    DIAGRAM_DIR.mkdir(parents=True, exist_ok=True)
+    failures = 0
+    index = 0
+
+    def repl(match: re.Match[str]) -> str:
+        nonlocal index, failures
+        body = match.group(1).strip()
+        index += 1
+        stem = f"mermaid_{index:02d}"
+        mmd_file = DIAGRAM_DIR / f"{stem}.mmd"
+        png_file = DIAGRAM_DIR / f"{stem}.png"
+        mmd_file.write_text(body + "\n", encoding="utf-8")
+
+        if not run_mmdc(mmd_file, png_file):
+            failures += 1
+            print(f"Aviso: no se pudo renderizar diagrama {stem}.mmd")
+            return match.group(0)
+
+        try:
+            rel = png_file.relative_to(project_dir).as_posix()
+        except ValueError:
+            rel = png_file.as_posix()
+        caption = f"Diagrama {index}"
+        return f"\n![{caption}]({rel})\n"
+
+    rendered = MERMAID_BLOCK_RE.sub(repl, text)
+    md_path.write_text(rendered, encoding="utf-8")
+    if failures:
+        print(
+            "Instala Mermaid CLI: npm install -g @mermaid-js/mermaid-cli "
+            "o usa npx (requiere Node.js)."
+        )
+        return False
+    if index:
+        print(f"Diagramas Mermaid renderizados: {index} -> {DIAGRAM_DIR}")
+    return True
+
+
 def run_pandoc(
     master_md: Path,
     output: Path,
@@ -337,6 +429,11 @@ def main() -> int:
     master = merge_chapters(project_dir, author, date)
     if not master:
         return 1
+
+    if not args.skip_mermaid:
+        if not render_mermaid_blocks(master, project_dir):
+            print("Error al renderizar diagramas Mermaid.")
+            return 1
 
     ext = "html" if args.format == "html" else "pdf"
     default_out = BUILD_DIR / f"Cuaderno_Arquitectura.{ext}"

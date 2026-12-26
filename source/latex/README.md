@@ -27,6 +27,17 @@ Si ya tienes MacTeX pero `lualatex` no está en PATH:
 eval "$(/usr/libexec/path_helper)"
 ```
 
+## Diagramas Mermaid
+
+Los capítulos pueden usar bloques ` ```mermaid `; `generar_pdf.py` los convierte a PNG con `@mermaid-js/mermaid-cli`.
+
+En macOS se usa Google Chrome vía [`puppeteer-config.json`](puppeteer-config.json). Si falla el render:
+
+```bash
+# Opcional: navegador headless de Puppeteer
+npx puppeteer browsers install chrome-headless-shell
+```
+
 ## Paquete faltante (`lualatex-math.sty`, etc.)
 
 Pandoc con LuaLaTeX suele requerir paquetes que BasicTeX no trae por defecto:

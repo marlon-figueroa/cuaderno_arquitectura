@@ -14,6 +14,11 @@
 - macOS completo: `brew install --cask mactex-no-gui`
 - Linux: `sudo apt install texlive-luatex texlive-lang-spanish texlive-latex-extra`
 
+## Diagramas Mermaid (capítulos con bloques ```mermaid)
+- Node.js 18+ (para npx) o Mermaid CLI global:
+  - npm install -g @mermaid-js/mermaid-cli
+  - El script invoca `mmdc` o `npx @mermaid-js/mermaid-cli` al generar PDF/HTML.
+
 ## Python
 No se requieren paquetes pip para el script actual (generar_pdf.py).
 
