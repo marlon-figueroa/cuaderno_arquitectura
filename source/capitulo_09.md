@@ -221,16 +221,24 @@ El **mínimo tiempo** también cuenta: tokens de servicio de minutos, no de año
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant Spa as SPA
   participant Gw as API Gateway
   participant Ch as Checkout
   participant Pay as Payments
   Spa->>Gw: peticion con token de usuario
+  activate Gw
   Gw->>Gw: valida identidad y politica
   Gw->>Ch: reenvio con identidad de servicio
+  activate Ch
   Ch->>Pay: mTLS y alcance minimo
+  activate Pay
   Pay-->>Ch: token de cobro
+  deactivate Pay
   Ch-->>Gw: pedido confirmado
+  deactivate Ch
+  Gw-->>Spa: 200
+  deactivate Gw
 ```
 
 ### Controles entre servicios del marketplace

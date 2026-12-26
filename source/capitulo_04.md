@@ -31,18 +31,31 @@ En el marketplace B2C del Capítulo 1 el comprador pulsa “Pagar”. Tres pregu
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant C as Comprador
   participant Api as API checkout
   participant Pay as Pasarela
   participant Q as Cola o log
   participant Mail as Worker correo
-  C->>Api: confirmar pedido
-  Api->>Pay: cobro sincrono
-  Pay-->>Api: autorizado
-  Api-->>C: pedido pagado
-  Api->>Q: OrderPaid
-  Q->>Mail: OrderPaid
-  Mail-->>Q: ack
+  rect rgb(214, 228, 240)
+    Note over C,Pay: cobro sincrono
+    C->>Api: confirmar pedido
+    activate Api
+    Api->>Pay: cobro sincrono
+    activate Pay
+    Pay-->>Api: autorizado
+    deactivate Pay
+    Api-->>C: pedido pagado
+  end
+  rect rgb(232, 238, 244)
+    Note over Api,Mail: notificacion asincrona
+    Api->>Q: OrderPaid
+    deactivate Api
+    Q->>Mail: OrderPaid
+    activate Mail
+    Mail-->>Q: ack
+    deactivate Mail
+  end
 ```
 
 El cobro es síncrono porque el escenario de calidad es “el comprador se va con un sí o un no en menos de N segundos”. El correo es asíncrono porque un SMTP caído no debe deshacer el cobro. Mezclar los dos en un solo `await sendEmail()` dentro de `placeOrder` es el acoplamiento que el Capítulo 3 ya señaló.
@@ -192,19 +205,32 @@ Checkout escribe `orders` y publica `OrderPaid` en el broker en dos I/O. Si el p
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant Api as checkout
   participant Db as PostgreSQL
   participant Pub as Publicador outbox
   participant Log as Log o cola
   participant Ship as envios
-  Api->>Db: begin
-  Api->>Db: insert order Pagado
-  Api->>Db: insert outbox OrderPaid
-  Api->>Db: commit
-  Pub->>Db: leer outbox
-  Pub->>Log: OrderPaid
-  Pub->>Db: marcar publicado
-  Log->>Ship: OrderPaid
+  rect rgb(214, 228, 240)
+    Note over Api,Db: misma transaccion
+    Api->>Db: begin
+    activate Api
+    Api->>Db: insert order Pagado
+    Api->>Db: insert outbox OrderPaid
+    Api->>Db: commit
+    deactivate Api
+  end
+  rect rgb(232, 238, 244)
+    Note over Pub,Ship: publicacion asincrona
+    Pub->>Db: leer outbox
+    activate Pub
+    Pub->>Log: OrderPaid
+    Pub->>Db: marcar publicado
+    deactivate Pub
+    Log->>Ship: OrderPaid
+    activate Ship
+    deactivate Ship
+  end
 ```
 
 En un monolito modular el outbox puede ser una tabla por módulo (`payments.outbox`, `checkout.outbox`). Al extraer el servicio de pagos (Capítulo 3), el patrón **viaja con el servicio**; no lo inventes en el broker.
@@ -222,16 +248,25 @@ Una **saga** es una secuencia de transacciones locales con **compensaciones**, n
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant Orq as CheckoutSaga
   participant Pay as pagos
   participant Inv as inventario
   participant Ship as envios
   Orq->>Pay: ChargePayment
+  activate Orq
+  activate Pay
   Pay-->>Orq: PaymentCaptured
+  deactivate Pay
   Orq->>Inv: CommitReservation
+  activate Inv
   Inv-->>Orq: StockCommitted
+  deactivate Inv
   Orq->>Ship: ScheduleShipment
-  Note over Orq: si stock falla: RefundPayment
+  activate Ship
+  Note over Orq,Inv: si stock falla: RefundPayment
+  deactivate Ship
+  deactivate Orq
 ```
 
 Coreografía pura para el **camino feliz post-pago** (correos, comisiones) reduce el orquestador-dios. Orquestación para el **camino que debe compensar** (cobro + stock) evita que cada servicio conozca la política de reembolso.
@@ -391,6 +426,7 @@ Entrega sugerida: `imagenes/lab04-checkout-eventos.md` con YAML, mermaid de saga
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant C as Comprador
   participant Ch as checkout
   participant Inv as inventoryAdapter
@@ -398,14 +434,22 @@ sequenceDiagram
   participant Ob as outbox
   participant Ship as envios
   C->>Ch: placeOrder
+  activate Ch
   Ch->>Inv: reserve
+  activate Inv
   Inv-->>Ch: OK
-  Ch->>Pay: charge (breaker)
+  deactivate Inv
+  Ch->>Pay: charge con breaker
+  activate Pay
   Pay-->>Ch: captured
+  deactivate Pay
   Ch->>Ob: order Pagado + OrderPaid
   Ch-->>C: 200 pagado
+  deactivate Ch
   Ob->>Ship: OrderPaid
+  activate Ship
   Ship->>Ship: insert shipment unique orderId
+  deactivate Ship
 ```
 
 **Fallos:** pasarela 503 → breaker abre, 503 controlado al comprador, sin pedido pagado. SMTP caído → outbox reintenta, comprador ya vio 200. JSON sin `orderId` → DLQ inmediata y alerta. Legado lento → timeout del adaptador, no se cobra.

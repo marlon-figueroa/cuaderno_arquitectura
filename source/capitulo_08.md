@@ -101,18 +101,27 @@ En el marketplace, RAG no es opcional si vas a responder sobre **hechos que camb
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant U as Usuario
   participant A as API de capacidad
   participant R as Retriever
   participant I as Indice o BD
   participant L as Modelo
   U->>A: consulta
+  activate A
   A->>R: recuperar
+  activate R
   R->>I: topK filtrado
+  activate I
   I-->>R: fragmentos
+  deactivate I
   R->>L: prompt mas contexto
+  activate L
   L-->>A: texto
+  deactivate L
+  deactivate R
   A-->>U: respuesta citando fuentes
+  deactivate A
 ```
 
 ### Piezas que hay que diseñar (no “un vector store mágico”)

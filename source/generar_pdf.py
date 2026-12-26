@@ -31,6 +31,21 @@ DEFAULT_METADATA = SCRIPT_DIR / "metadata.yaml"
 DEFAULT_CSS = SCRIPT_DIR / "styles.css"
 DEFAULT_LATEX_HEADER = SCRIPT_DIR / "latex" / "cuaderno_header.tex"
 PUPPETEER_CONFIG = SCRIPT_DIR / "latex" / "puppeteer-config.json"
+MERMAID_NAVY_CONFIG = SCRIPT_DIR / "latex" / "mermaid-navy.json"
+SEQUENCE_NAVY_INIT = (
+    "%%{init: {'theme': 'base', 'themeVariables': {"
+    "'primaryColor': '#0A2540', 'primaryTextColor': '#ffffff', "
+    "'primaryBorderColor': '#061628', 'secondaryColor': '#1E4D7B', "
+    "'lineColor': '#0A2540', 'actorBkg': '#0A2540', "
+    "'actorBorder': '#061628', 'actorTextColor': '#ffffff', "
+    "'actorLineColor': '#0A2540', 'signalColor': '#0A2540', "
+    "'signalTextColor': '#0A2540', 'labelBoxBkgColor': '#1E4D7B', "
+    "'labelBoxBorderColor': '#0A2540', 'labelTextColor': '#ffffff', "
+    "'loopTextColor': '#0A2540', 'noteBkgColor': '#D6E4F0', "
+    "'noteTextColor': '#0A2540', 'noteBorderColor': '#1E4D7B', "
+    "'activationBkgColor': '#1E4D7B', 'activationBorderColor': '#0A2540', "
+    "'sequenceNumberColor': '#ffffff'}}}%%\n"
+)
 BUILD_DIR = SCRIPT_DIR / "build"
 DIAGRAM_DIR = BUILD_DIR / "diagramas"
 MASTER_MD = BUILD_DIR / "maestro.md"
@@ -253,7 +268,7 @@ def mmdc_extra_args() -> list[str]:
     return []
 
 
-def run_mmdc(mmd_path: Path, out_path: Path) -> bool:
+def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False) -> bool:
     """Renderiza un .mmd a PNG con mmdc local o npx."""
     extra = mmdc_extra_args()
     base_args = [
@@ -266,6 +281,8 @@ def run_mmdc(mmd_path: Path, out_path: Path) -> bool:
         "-q",
         *extra,
     ]
+    if navy and MERMAID_NAVY_CONFIG.is_file():
+        base_args.extend(["-t", "base", "-c", str(MERMAID_NAVY_CONFIG)])
     commands = [
         ["mmdc", *base_args],
         ["npx", "-y", "@mermaid-js/mermaid-cli", *base_args],
@@ -299,13 +316,16 @@ def render_mermaid_blocks(md_path: Path, project_dir: Path) -> bool:
     def repl(match: re.Match[str]) -> str:
         nonlocal index, failures
         body = match.group(1).strip()
+        is_sequence = "sequenceDiagram" in body
+        if is_sequence and "%%{init:" not in body:
+            body = SEQUENCE_NAVY_INIT + body
         index += 1
         stem = f"mermaid_{index:02d}"
         mmd_file = DIAGRAM_DIR / f"{stem}.mmd"
         png_file = DIAGRAM_DIR / f"{stem}.png"
         mmd_file.write_text(body + "\n", encoding="utf-8")
 
-        if not run_mmdc(mmd_file, png_file):
+        if not run_mmdc(mmd_file, png_file, navy=is_sequence):
             failures += 1
             print(f"Aviso: no se pudo renderizar diagrama {stem}.mmd")
             return match.group(0)

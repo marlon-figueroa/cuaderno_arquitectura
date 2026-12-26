@@ -146,23 +146,33 @@ Piezas mínimas:
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant Api as API HTTP
   participant Proxy as Stock facade
   participant Flag as Feature flag
   participant Nuevo as Stock nuevo
   participant Legado as Inventario legado
   Api->>Proxy: getAvailability sku
+  activate Proxy
   Proxy->>Flag: ruta para sku
+  activate Flag
   alt sku piloto
     Flag-->>Proxy: nuevo
+    deactivate Flag
     Proxy->>Nuevo: lectura
+    activate Nuevo
     Nuevo-->>Proxy: StockLevel
+    deactivate Nuevo
   else resto
     Flag-->>Proxy: legado
+    deactivate Flag
     Proxy->>Legado: SOAP getStock
+    activate Legado
     Legado-->>Proxy: StockLevel
+    deactivate Legado
   end
   Proxy-->>Api: StockLevel
+  deactivate Proxy
 ```
 
 El strangler **no** exige microservicios: el stock nuevo puede ser un módulo del monolito con su tabla de lecturas. Extraer un contenedor es un paso posterior, justificado por equipos o fallos (Capítulo 3).

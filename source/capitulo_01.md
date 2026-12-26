@@ -297,20 +297,31 @@ stateDiagram-v2
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant C as Cliente
   participant CB as Circuit Breaker
   participant S as Servicio remoto
   C->>CB: solicitud
+  activate CB
   CB->>S: reenvio
+  activate S
   S--xCB: fallo
+  deactivate S
   Note over CB: estado Abierto
+  deactivate CB
   C->>CB: nueva solicitud
+  activate CB
   CB-->>C: error rapido sin llamar a S
+  deactivate CB
   C->>CB: solicitud tras timeout
+  activate CB
   Note over CB: Semiabierto
   CB->>S: llamada de prueba
+  activate S
   S-->>CB: respuesta OK
+  deactivate S
   CB-->>C: respuesta
+  deactivate CB
 ```
 
 Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en semiabierto. Encaja con timeouts, reintentos con backoff y bulkheads. Detalle y combinación con eventos en el **Capítulo 4**.

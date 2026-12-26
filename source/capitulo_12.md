@@ -109,18 +109,36 @@ Se extrae lo que cambia por **otra razón** y tiene contrato estable: lecturas d
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant Spa as SPA
   participant Gw as API gateway
   participant Cat as Catalogo lecturas
   participant Mono as Monolito pedidos
   participant Bus as Bus de eventos
-  Spa->>Gw: GET listado
-  Gw->>Cat: busqueda
-  Cat-->>Gw: resultados
-  Spa->>Gw: POST checkout
-  Gw->>Mono: crear pedido
-  Mono->>Bus: OrderPlaced
-  Bus-->>Cat: invalidar cache
+  rect rgb(214, 228, 240)
+    Note over Spa,Cat: lecturas extraidas
+    Spa->>Gw: GET listado
+    activate Gw
+    Gw->>Cat: busqueda
+    activate Cat
+    Cat-->>Gw: resultados
+    deactivate Cat
+    Gw-->>Spa: listado
+    deactivate Gw
+  end
+  rect rgb(232, 238, 244)
+    Note over Spa,Bus: checkout en el monolito
+    Spa->>Gw: POST checkout
+    activate Gw
+    Gw->>Mono: crear pedido
+    activate Mono
+    Mono->>Bus: OrderPlaced
+    Bus-->>Cat: invalidar cache
+    Mono-->>Gw: 201
+    deactivate Mono
+    Gw-->>Spa: pedido creado
+    deactivate Gw
+  end
 ```
 
 Eventos *at-least once* e idempotencia en catálogo. Consistencia eventual en el listado (caché del Capítulo 1). Checkout sigue síncrono; una saga pedido-stock-pago solo si negocio acepta estados visibles.
@@ -217,15 +235,20 @@ La misma ADR tiene dos audiencias. Mezclarlas en una diapositiva de “arquitect
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant Prod as Producto
   participant Arq as Arquitectura
   participant Ops as Operaciones
   Prod->>Arq: objetivo y fecha de campana
+  activate Arq
   Arq->>Prod: tres opciones y coste de espera
   Prod-->>Arq: se elige strangler de lecturas
   Arq->>Ops: C4 SLO rollback dual-run
+  activate Ops
   Ops-->>Arq: condiciones de error budget
+  deactivate Ops
   Arq->>Prod: incremento con criterio de salida
+  deactivate Arq
 ```
 
 La ADR se firma cuando **ambas** audiencias han oído su relato. Si solo negocio dice sí, ops lo descubre en el incidente. Si solo ops dice sí, producto cancela el presupuesto.

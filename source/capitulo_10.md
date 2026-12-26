@@ -349,20 +349,33 @@ Entrega sugerida: `imagenes/lab10-slo-tablero.md` con tabla de SLO, política de
 
 ```mermaid
 sequenceDiagram
+  autonumber
   participant Spa as SPA
   participant Api as Checkout
   participant Cb as Circuit Breaker
   participant Pay as Pasarela
   participant Bus as Eventos
   participant Wrk as Worker
-  Spa->>Api: POST /checkout
-  Note over Spa,Api: traceId T
-  Api->>Cb: CreateIntent
-  Cb->>Pay: cobro
-  Pay-->>Cb: OK
-  Api->>Bus: OrderPlaced
-  Note over Bus,Wrk: mismo traceId T
-  Bus->>Wrk: confirmar correo
+  rect rgb(214, 228, 240)
+    Note over Spa,Pay: cobro sincrono traceId T
+    Spa->>Api: POST /checkout
+    activate Api
+    Api->>Cb: CreateIntent
+    activate Cb
+    Cb->>Pay: cobro
+    activate Pay
+    Pay-->>Cb: OK
+    deactivate Pay
+    deactivate Cb
+  end
+  rect rgb(232, 238, 244)
+    Note over Api,Wrk: mismo traceId T
+    Api->>Bus: OrderPlaced
+    deactivate Api
+    Bus->>Wrk: confirmar correo
+    activate Wrk
+    deactivate Wrk
+  end
 ```
 
 **Tablero**: (1) ratio SLO1 y presupuesto, (2) p95 checkout vs span pasarela, (3) `circuit_state`, (4) lag y DLQ, (5) errores por versión canary, (6) callbacks rechazados. **Alerta**: breaker abierto > 5 min o DLQ > 0 durante 10 min. **Caos**: latencia +3 s en sandbox; se espera fail-fast, cero `paid` espurios, traza con span de breaker.
