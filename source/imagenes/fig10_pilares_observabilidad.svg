@@ -1,43 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 300" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" role="img" aria-labelledby="title desc">
   <title id="title">Pilares de observabilidad y SLO</title>
   <desc id="desc">Logs, metricas y trazas convergen en correlacion y alimentan SLI, SLO y presupuesto de error</desc>
   <defs>
-    <marker id="arrow10" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="arrow10" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6d7e"/>
     </marker>
     <style>
-      .boxTitle { font-family: Calibri, Arial, sans-serif; font-size: 13px; font-weight: bold; fill: #2c3e50; }
-      .boxSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
-      .centerTitle { font-family: Calibri, Arial, sans-serif; font-size: 14px; font-weight: bold; fill: #ffffff; }
-      .centerSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #ecf0f1; }
-      .caption { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #555; }
-      .connector { fill: none; stroke: #5d6d7e; stroke-width: 2; }
+      .boxTitle { font-family: Calibri, Arial, sans-serif; font-size: 15px; font-weight: bold; fill: #2c3e50; }
+      .boxSub { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #555; }
+      .centerTitle { font-family: Calibri, Arial, sans-serif; font-size: 16px; font-weight: bold; fill: #ffffff; }
+      .centerSub { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #ecf0f1; }
+      .caption { font-family: Calibri, Arial, sans-serif; font-size: 14px; fill: #555; }
+      .connector { fill: none; stroke: #5d6d7e; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
     </style>
   </defs>
-  <text class="caption" x="270" y="20" text-anchor="middle">De senales a acuerdos de servicio</text>
-  <rect x="20" y="36" width="150" height="70" rx="6" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
-  <text class="boxTitle" x="95" y="64" text-anchor="middle">Logs</text>
-  <text class="boxSub" x="95" y="84" text-anchor="middle">Eventos estructurados</text>
-  <rect x="195" y="36" width="150" height="70" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
-  <text class="boxTitle" x="270" y="64" text-anchor="middle">Metricas</text>
-  <text class="boxSub" x="270" y="84" text-anchor="middle">SLI y presupuesto</text>
-  <rect x="370" y="36" width="150" height="70" rx="6" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
-  <text class="boxTitle" x="445" y="64" text-anchor="middle">Trazas</text>
-  <text class="boxSub" x="445" y="84" text-anchor="middle">Viaje de la peticion</text>
-  <path class="connector" d="M 95 106 L 95 128 L 270 128 L 270 148" marker-end="url(#arrow10)"/>
-  <path class="connector" d="M 270 106 L 270 148" marker-end="url(#arrow10)"/>
-  <path class="connector" d="M 445 106 L 445 128 L 270 128"/>
-  <rect x="175" y="148" width="190" height="58" rx="6" fill="#2c3e50" stroke="#1a252f" stroke-width="2"/>
-  <text class="centerTitle" x="270" y="172" text-anchor="middle">Correlacion</text>
-  <text class="centerSub" x="270" y="190" text-anchor="middle">traceId, pedido, usuario</text>
-  <path class="connector" d="M 270 206 L 270 226" marker-end="url(#arrow10)"/>
-  <rect x="40" y="226" width="140" height="56" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
-  <text class="boxTitle" x="110" y="250" text-anchor="middle">SLI</text>
-  <text class="boxSub" x="110" y="268" text-anchor="middle">Lo que se mide</text>
-  <rect x="200" y="226" width="140" height="56" rx="6" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
-  <text class="boxTitle" x="270" y="250" text-anchor="middle">SLO</text>
-  <text class="boxSub" x="270" y="268" text-anchor="middle">Objetivo interno</text>
-  <rect x="360" y="226" width="140" height="56" rx="6" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
-  <text class="boxTitle" x="430" y="250" text-anchor="middle">SLA</text>
-  <text class="boxSub" x="430" y="268" text-anchor="middle">Compromiso externo</text>
+
+  <text class="caption" x="400" y="28" text-anchor="middle">De senales a acuerdos de servicio</text>
+
+  <rect x="40" y="50" width="200" height="90" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="140" y="86" text-anchor="middle">Logs</text>
+  <text class="boxSub" x="140" y="112" text-anchor="middle">Eventos estructurados</text>
+
+  <rect x="300" y="50" width="200" height="90" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="400" y="86" text-anchor="middle">Metricas</text>
+  <text class="boxSub" x="400" y="112" text-anchor="middle">SLI y presupuesto</text>
+
+  <rect x="560" y="50" width="200" height="90" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="660" y="86" text-anchor="middle">Trazas</text>
+  <text class="boxSub" x="660" y="112" text-anchor="middle">Viaje de la peticion</text>
+
+  <rect x="270" y="210" width="260" height="90" rx="8" fill="#2c3e50" stroke="#1a252f" stroke-width="2"/>
+  <text class="centerTitle" x="400" y="248" text-anchor="middle">Correlacion</text>
+  <text class="centerSub" x="400" y="274" text-anchor="middle">traceId, pedido, usuario</text>
+
+  <rect x="40" y="380" width="200" height="90" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="140" y="416" text-anchor="middle">SLI</text>
+  <text class="boxSub" x="140" y="442" text-anchor="middle">Lo que se mide</text>
+
+  <rect x="300" y="380" width="200" height="90" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="400" y="416" text-anchor="middle">SLO</text>
+  <text class="boxSub" x="400" y="442" text-anchor="middle">Objetivo interno</text>
+
+  <rect x="560" y="380" width="200" height="90" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="660" y="416" text-anchor="middle">SLA</text>
+  <text class="boxSub" x="660" y="442" text-anchor="middle">Compromiso externo</text>
+
+  <path class="connector" d="M 140 140 L 140 180 L 400 180 L 400 210" marker-end="url(#arrow10)"/>
+  <path class="connector" d="M 400 140 L 400 210" marker-end="url(#arrow10)"/>
+  <path class="connector" d="M 660 140 L 660 180 L 400 180" marker-end="url(#arrow10)"/>
+
+  <path class="connector" d="M 400 300 L 400 340 L 140 340 L 140 380" marker-end="url(#arrow10)"/>
+  <path class="connector" d="M 400 300 L 400 380" marker-end="url(#arrow10)"/>
+  <path class="connector" d="M 400 340 L 660 340 L 660 380" marker-end="url(#arrow10)"/>
 </svg>

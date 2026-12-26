@@ -284,6 +284,25 @@ El [Capítulo 1](capitulo_01.md) distinguió vistas de módulos, de componentes 
 - **Canary**: una revisión recibe 5 % del tráfico; el mesh o el gateway cortan si el error rate sube.
 
 ```mermaid
+%% bw
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#ffffff',
+  'primaryColor': '#ffffff',
+  'primaryTextColor': '#000000',
+  'primaryBorderColor': '#000000',
+  'secondaryColor': '#ffffff',
+  'secondaryTextColor': '#000000',
+  'secondaryBorderColor': '#000000',
+  'tertiaryColor': '#ffffff',
+  'tertiaryTextColor': '#000000',
+  'tertiaryBorderColor': '#000000',
+  'lineColor': '#000000',
+  'textColor': '#000000',
+  'mainBkg': '#ffffff',
+  'nodeBorder': '#000000',
+  'clusterBkg': '#ffffff',
+  'edgeLabelBackground': '#ffffff'
+}}}%%
 flowchart LR
   usuario[Comprador]
   cdn[CDN SPA]
@@ -302,6 +321,9 @@ flowchart LR
   chk --> pg
   chk --> acl
   chk --> cola --> wrk
+  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
+  class usuario,cdn,ing,bff,cat,chk,wrk,pg,cola,acl bw
+  linkStyle default stroke:#000000,stroke-width:1.5px
 ```
 
 Esta vista no sustituye el mapa de APIs del [Capítulo 5](capitulo_05.md): una es **contratos**, la otra es **dónde corren**. Ambas deben nombrarse juntas en una mini-ADR cuando cambias de VM a clúster o de un Deployment a cinco.

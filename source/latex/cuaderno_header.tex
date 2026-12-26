@@ -40,6 +40,10 @@
 \usepackage{caption}
 \captionsetup{font=small,labelfont=bf}
 
+% Portada e índice en páginas distintas
+\let\cuadernoTOC\tableofcontents
+\renewcommand{\tableofcontents}{\clearpage\cuadernoTOC}
+
 \AtEndPreamble{%
   \IfFontExistsTF{Calibri}{%
     \setmainfont{Calibri}%

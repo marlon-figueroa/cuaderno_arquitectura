@@ -1,76 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 380" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 580" role="img" aria-labelledby="title desc">
   <title id="title">Mapa de APIs e integracion</title>
   <desc id="desc">Consumidores, API Gateway y BFF, APIs de dominio y sistemas externos del marketplace</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="arrow05" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6d7e"/>
     </marker>
     <style>
-      .layerTitle { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #555; }
-      .boxTitle { font-family: Calibri, Arial, sans-serif; font-size: 13px; font-weight: bold; fill: #2c3e50; }
-      .boxSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
-      .centerTitle { font-family: Calibri, Arial, sans-serif; font-size: 14px; font-weight: bold; fill: #ffffff; }
-      .centerSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #ecf0f1; }
+      .layerTitle { font-family: Calibri, Arial, sans-serif; font-size: 14px; fill: #555; }
+      .boxTitle { font-family: Calibri, Arial, sans-serif; font-size: 15px; font-weight: bold; fill: #2c3e50; }
+      .boxSub { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #555; }
+      .centerTitle { font-family: Calibri, Arial, sans-serif; font-size: 16px; font-weight: bold; fill: #ffffff; }
+      .centerSub { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #ecf0f1; }
+      .band { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #7f8c8d; }
       .connector { fill: none; stroke: #5d6d7e; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
     </style>
   </defs>
 
-  <text class="layerTitle" x="270" y="22" text-anchor="middle">
+  <text class="layerTitle" x="400" y="28" text-anchor="middle">
     Contratos publicos, borde y sistemas externos
   </text>
 
-  <!-- Consumidores -->
-  <rect x="20" y="40" width="140" height="58" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
-  <text class="boxTitle" x="90" y="64" text-anchor="middle">SPA Web</text>
-  <text class="boxSub" x="90" y="82" text-anchor="middle">BFF + REST/GraphQL</text>
+  <text class="band" x="40" y="48">Consumidores</text>
+  <rect x="40" y="56" width="200" height="80" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="140" y="90" text-anchor="middle">SPA Web</text>
+  <text class="boxSub" x="140" y="114" text-anchor="middle">BFF + REST/GraphQL</text>
 
-  <rect x="200" y="40" width="140" height="58" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
-  <text class="boxTitle" x="270" y="64" text-anchor="middle">App movil</text>
-  <text class="boxSub" x="270" y="82" text-anchor="middle">BFF movil</text>
+  <rect x="300" y="56" width="200" height="80" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="400" y="90" text-anchor="middle">App movil</text>
+  <text class="boxSub" x="400" y="114" text-anchor="middle">BFF movil</text>
 
-  <rect x="380" y="40" width="140" height="58" rx="6" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
-  <text class="boxTitle" x="450" y="64" text-anchor="middle">Partners</text>
-  <text class="boxSub" x="450" y="82" text-anchor="middle">API keys y webhooks</text>
+  <rect x="560" y="56" width="200" height="80" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="660" y="90" text-anchor="middle">Partners</text>
+  <text class="boxSub" x="660" y="114" text-anchor="middle">API keys y webhooks</text>
 
-  <!-- Gateway -->
-  <rect x="175" y="140" width="190" height="72" rx="6" fill="#2c3e50" stroke="#1a252f" stroke-width="2"/>
-  <text class="centerTitle" x="270" y="168" text-anchor="middle">API Gateway</text>
-  <text class="centerSub" x="270" y="188" text-anchor="middle">Auth, cuotas, enrutado</text>
-  <text class="centerSub" x="270" y="202" text-anchor="middle">TLS y observabilidad</text>
+  <text class="band" x="260" y="186">Borde</text>
+  <rect x="260" y="194" width="280" height="90" rx="8" fill="#2c3e50" stroke="#1a252f" stroke-width="2"/>
+  <text class="centerTitle" x="400" y="228" text-anchor="middle">API Gateway</text>
+  <text class="centerSub" x="400" y="252" text-anchor="middle">Auth, cuotas, enrutado</text>
+  <text class="centerSub" x="400" y="270" text-anchor="middle">TLS y observabilidad</text>
 
-  <!-- Dominio -->
-  <rect x="20" y="254" width="140" height="50" rx="6" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
-  <text class="boxTitle" x="90" y="275" text-anchor="middle">Catalogo</text>
-  <text class="boxSub" x="90" y="292" text-anchor="middle">REST interno</text>
+  <text class="band" x="40" y="336">Dominio</text>
+  <rect x="40" y="344" width="200" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="140" y="374" text-anchor="middle">Catalogo</text>
+  <text class="boxSub" x="140" y="396" text-anchor="middle">REST interno</text>
 
-  <rect x="200" y="254" width="140" height="50" rx="6" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
-  <text class="boxTitle" x="270" y="275" text-anchor="middle">Checkout</text>
-  <text class="boxSub" x="270" y="292" text-anchor="middle">gRPC + eventos</text>
+  <rect x="300" y="344" width="200" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="400" y="374" text-anchor="middle">Checkout</text>
+  <text class="boxSub" x="400" y="396" text-anchor="middle">gRPC + eventos</text>
 
-  <rect x="380" y="254" width="140" height="50" rx="6" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
-  <text class="boxTitle" x="450" y="275" text-anchor="middle">Pedidos</text>
-  <text class="boxSub" x="450" y="292" text-anchor="middle">Contrato estable</text>
+  <rect x="560" y="344" width="200" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="660" y="374" text-anchor="middle">Pedidos</text>
+  <text class="boxSub" x="660" y="396" text-anchor="middle">Contrato estable</text>
 
-  <!-- Externos -->
-  <rect x="20" y="326" width="140" height="40" rx="6" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
-  <text class="boxSub" x="90" y="351" text-anchor="middle">Inventario (ACL)</text>
+  <text class="band" x="40" y="466">Sistemas externos</text>
+  <rect x="40" y="474" width="200" height="70" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="140" y="504" text-anchor="middle">Inventario (ACL)</text>
+  <text class="boxSub" x="140" y="526" text-anchor="middle">Legacy via adaptador</text>
 
-  <rect x="200" y="326" width="140" height="40" rx="6" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
-  <text class="boxSub" x="270" y="351" text-anchor="middle">Pasarela de pago</text>
+  <rect x="300" y="474" width="200" height="70" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="400" y="504" text-anchor="middle">Pasarela de pago</text>
+  <text class="boxSub" x="400" y="526" text-anchor="middle">PCI fuera de alcance</text>
 
-  <rect x="380" y="326" width="140" height="40" rx="6" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
-  <text class="boxSub" x="450" y="351" text-anchor="middle">Vendedores</text>
+  <rect x="560" y="474" width="200" height="70" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="660" y="504" text-anchor="middle">Vendedores</text>
+  <text class="boxSub" x="660" y="526" text-anchor="middle">API de ofertas</text>
 
-  <!-- Conectores consumidores -> gateway -->
-  <path class="connector" d="M 90 98 L 90 176 L 175 176" marker-end="url(#arrow)"/>
-  <path class="connector" d="M 270 98 L 270 140" marker-end="url(#arrow)"/>
-  <path class="connector" d="M 450 98 L 450 176 L 365 176" marker-end="url(#arrow)"/>
-  <!-- Gateway -> dominio -->
-  <path class="connector" d="M 220 212 L 90 212 L 90 254" marker-end="url(#arrow)"/>
-  <path class="connector" d="M 270 212 L 270 254" marker-end="url(#arrow)"/>
-  <path class="connector" d="M 320 212 L 450 212 L 450 254" marker-end="url(#arrow)"/>
-  <!-- Dominio -> externos -->
-  <path class="connector" d="M 90 304 L 90 326" marker-end="url(#arrow)"/>
-  <path class="connector" d="M 270 304 L 270 326" marker-end="url(#arrow)"/>
-  <path class="connector" d="M 450 304 L 450 326" marker-end="url(#arrow)"/>
+  <path class="connector" d="M 140 136 L 140 240 L 260 240" marker-end="url(#arrow05)"/>
+  <path class="connector" d="M 400 136 L 400 194" marker-end="url(#arrow05)"/>
+  <path class="connector" d="M 660 136 L 660 240 L 540 240" marker-end="url(#arrow05)"/>
+
+  <path class="connector" d="M 320 284 L 140 284 L 140 344" marker-end="url(#arrow05)"/>
+  <path class="connector" d="M 400 284 L 400 344" marker-end="url(#arrow05)"/>
+  <path class="connector" d="M 480 284 L 660 284 L 660 344" marker-end="url(#arrow05)"/>
+
+  <path class="connector" d="M 140 414 L 140 474" marker-end="url(#arrow05)"/>
+  <path class="connector" d="M 400 414 L 400 474" marker-end="url(#arrow05)"/>
+  <path class="connector" d="M 660 414 L 660 474" marker-end="url(#arrow05)"/>
 </svg>

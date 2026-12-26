@@ -33,6 +33,7 @@ DEFAULT_CSS = SCRIPT_DIR / "styles.css"
 DEFAULT_LATEX_HEADER = SCRIPT_DIR / "latex" / "cuaderno_header.tex"
 PUPPETEER_CONFIG = SCRIPT_DIR / "latex" / "puppeteer-config.json"
 MERMAID_NAVY_CONFIG = SCRIPT_DIR / "latex" / "mermaid-navy.json"
+MERMAID_BW_CONFIG = SCRIPT_DIR / "latex" / "mermaid-bw.json"
 SEQUENCE_NAVY_INIT = (
     "%%{init: {'theme': 'base', 'themeVariables': {"
     "'primaryColor': '#0A2540', 'primaryTextColor': '#ffffff', "
@@ -411,7 +412,7 @@ def mmdc_extra_args() -> list[str]:
     return []
 
 
-def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False) -> bool:
+def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = False) -> bool:
     """Renderiza un .mmd a PNG con mmdc local o npx."""
     extra = mmdc_extra_args()
     base_args = [
@@ -424,7 +425,16 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False) -> bool:
         "-q",
         *extra,
     ]
-    if navy and MERMAID_NAVY_CONFIG.is_file():
+    if bw and MERMAID_BW_CONFIG.is_file():
+        base_args.extend(
+            [
+                "-t",
+                "base",
+                "-c",
+                str(MERMAID_BW_CONFIG),
+            ]
+        )
+    elif navy and MERMAID_NAVY_CONFIG.is_file():
         base_args.extend(
             [
                 "-t",
@@ -477,8 +487,9 @@ def render_mermaid_blocks(
     for index, match in enumerate(matches, start=1):
         pieces.append(text[last:match.start()])
         body = match.group(1).strip()
+        is_bw = "%% bw" in body
         is_sequence = "sequenceDiagram" in body
-        if is_sequence and "%%{init:" not in body:
+        if is_sequence and not is_bw and "%%{init:" not in body:
             body = SEQUENCE_NAVY_INIT + body
         stem = f"mermaid_{index:02d}"
         mmd_file = DIAGRAM_DIR / f"{stem}.mmd"
@@ -489,7 +500,7 @@ def render_mermaid_blocks(
         else:
             print(f"Mermaid {index}/{total}  {stem}", flush=True)
 
-        if not run_mmdc(mmd_file, png_file, navy=is_sequence):
+        if not run_mmdc(mmd_file, png_file, navy=is_sequence, bw=is_bw):
             failures += 1
             if progress is not None:
                 progress.note(f"Aviso: no se pudo renderizar diagrama {stem}.mmd")

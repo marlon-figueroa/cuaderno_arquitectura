@@ -76,12 +76,14 @@ REST no es “JSON por HTTP”. Es modelar **recursos** con identificadores esta
 ### Recursos del marketplace (extracto)
 
 | Recurso | Operaciones habituales | Notas |
-|---------|------------------------|-------|
+|:--------------------------|:-----------------------|:-----------------------------------------------|
 | `/v1/products` | GET lista, GET por id | Lectura intensa; candidata a caché (Cap. 1) |
 | `/v1/carts/{id}` | GET, PATCH | Estado de sesión; no es el pedido |
 | `/v1/orders` | POST crear, GET por id | POST debe ser **idempotente** con clave |
-| `/v1/orders/{id}/cancellations` | POST | Subrecurso: acción con efecto de negocio |
-| `/v1/vendors/{id}/offers` | PUT/PATCH | El vendedor es dueño del *offer*, no del catálogo canónico |
+| `/v1/orders/{id}/` `cancellations` | POST | Subrecurso: acción con efecto de negocio |
+| `/v1/vendors/{id}/` `offers` | PUT/PATCH | El vendedor es dueño del *offer*, no del catálogo canónico |
+
+: Recursos del marketplace {tbl-colwidths="[36,28,36]"}
 
 Evita verbos en la URL (`/createOrder`). Si la operación no encaja en un recurso, suele ser un **comando** (POST a un subrecurso) o un evento ([Capítulo 4](capitulo_04.md)), no un GET con efectos.
 
