@@ -100,6 +100,7 @@ Error clásico: LLM online en toda la búsqueda porque la demo impresiona. Un *e
 En el marketplace, RAG no es opcional si vas a responder sobre **hechos que cambian**: precio, stock, ventana de devolución, estado de envío. Esos hechos viven en PostgreSQL, en el WMS, en el CMS de políticas. El modelo, como mucho, formula y resume.
 
 ```mermaid
+%%{init: {'theme': 'base', 'sequence': {'actorMargin': 170, 'messageMargin': 88, 'width': 200, 'diagramMarginX': 56, 'diagramMarginY': 28, 'noteMargin': 16, 'boxMargin': 14, 'useMaxWidth': false}}}%%
 sequenceDiagram
   autonumber
   participant U as Usuario
@@ -115,7 +116,7 @@ sequenceDiagram
   activate I
   I-->>R: fragmentos
   deactivate I
-  R->>L: prompt mas contexto
+  R->>L: prompt + contexto
   activate L
   L-->>A: texto
   deactivate L

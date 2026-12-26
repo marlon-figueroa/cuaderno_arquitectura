@@ -155,17 +155,14 @@ sequenceDiagram
   Api->>Proxy: getAvailability sku
   activate Proxy
   Proxy->>Flag: ruta para sku
-  activate Flag
   alt sku piloto
     Flag-->>Proxy: nuevo
-    deactivate Flag
     Proxy->>Nuevo: lectura
     activate Nuevo
     Nuevo-->>Proxy: StockLevel
     deactivate Nuevo
   else resto
     Flag-->>Proxy: legado
-    deactivate Flag
     Proxy->>Legado: SOAP getStock
     activate Legado
     Legado-->>Proxy: StockLevel

@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -64,6 +65,145 @@ PAGE_BREAK = """
 ```
 
 """
+
+BAR_WIDTH = 28
+
+
+def _enable_line_buffering() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(line_buffering=True)
+            except (OSError, ValueError):
+                pass
+
+
+def _bar_glyphs() -> tuple[str, str]:
+    encoding = sys.stderr.encoding or "utf-8"
+    try:
+        "█░".encode(encoding)
+        return "█", "░"
+    except (LookupError, UnicodeEncodeError):
+        return "#", "-"
+
+
+def _is_tty() -> bool:
+    return sys.stderr.isatty()
+
+
+class ProgressBar:
+    """Barra de progreso en stderr (in-place en TTY; una linea por avance si no)."""
+
+    def __init__(self, total: int, label: str = "") -> None:
+        self.total = max(int(total), 1)
+        self.label = label
+        self.current = 0
+        self._fill, self._empty = _bar_glyphs()
+        self._last_non_tty = -1
+
+    def set(self, current: int, detail: str = "") -> None:
+        self.current = max(0, min(int(current), self.total))
+        self._render(detail)
+
+    def update(self, step: int = 1, detail: str = "") -> None:
+        self.set(self.current + step, detail)
+
+    def finish(self, detail: str = "") -> None:
+        self.set(self.total, detail)
+        if _is_tty():
+            sys.stderr.write("\n")
+            sys.stderr.flush()
+
+    def note(self, message: str) -> None:
+        if _is_tty():
+            sys.stderr.write("\n")
+        print(message, file=sys.stderr, flush=True)
+        if _is_tty():
+            self._render()
+
+    def _render(self, detail: str = "") -> None:
+        frac = self.current / self.total
+        filled = int(BAR_WIDTH * frac)
+        bar = self._fill * filled + self._empty * (BAR_WIDTH - filled)
+        pct = int(frac * 100)
+        prefix = f"{self.label} " if self.label else ""
+        extra = f"  {detail}" if detail else ""
+        line = f"{prefix}[{bar}] {self.current}/{self.total} {pct:3d}%{extra}"
+        if _is_tty():
+            sys.stderr.write("\r" + line.ljust(96))
+            sys.stderr.flush()
+            return
+        if self.current != self._last_non_tty:
+            self._last_non_tty = self.current
+            print(line, file=sys.stderr, flush=True)
+
+
+class PipelineProgress:
+    """Una sola barra 0–100 para todo el pipeline (Mermaid pesa mas)."""
+
+    def __init__(self) -> None:
+        self.bar = ProgressBar(100, "Cuaderno")
+
+    def stage(self, percent: int, detail: str) -> None:
+        self.bar.set(percent, detail)
+
+    def mermaid(self, index: int, total: int, stem: str) -> None:
+        total = max(total, 1)
+        pct = 12 + int(73 * index / total)
+        self.stage(pct, f"Mermaid {index}/{total}  {stem}")
+
+    def note(self, message: str) -> None:
+        self.bar.note(message)
+
+    def finish(self, detail: str = "Listo") -> None:
+        self.bar.finish(detail)
+
+    def spin_until(self, percent: int, label: str, stop: threading.Event) -> None:
+        frames = "|/-\\"
+        n = 0
+        while not stop.wait(0.12):
+            self.stage(percent, f"{label} {frames[n % 4]}")
+            n += 1
+
+
+def run_subprocess_with_spinner(
+    cmd: list[str],
+    label: str,
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    progress: PipelineProgress | None = None,
+    percent: int = 90,
+) -> subprocess.CompletedProcess[str]:
+    if not _is_tty() or progress is None:
+        print(label, file=sys.stderr, flush=True)
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=progress.spin_until,
+        args=(percent, label, stop),
+        daemon=True,
+    )
+    thread.start()
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        stop.set()
+        thread.join(timeout=0.4)
 
 
 def parse_args() -> argparse.Namespace:
@@ -227,6 +367,7 @@ def merge_chapters(
     project_dir: Path,
     author: str | None,
     date: str | None,
+    progress: PipelineProgress | None = None,
 ) -> Path | None:
     chapters = get_chapters(project_dir)
     if not chapters:
@@ -249,15 +390,17 @@ def merge_chapters(
 
 """
         )
-        for i, ch_path in enumerate(chapters):
-            if i > 0:
+        for i, ch_path in enumerate(chapters, start=1):
+            if i > 1:
                 out.write(PAGE_BREAK)
             body = ch_path.read_text(encoding="utf-8")
             out.write(body)
             if not body.endswith("\n"):
                 out.write("\n")
+            if progress is not None:
+                progress.stage(5 + int(5 * i / len(chapters)), f"Unir {ch_path.name}")
 
-    print(f"Maestro generado: {MASTER_MD} ({len(chapters)} capítulos)")
+    print(f"Maestro generado: {MASTER_MD} ({len(chapters)} capítulos)", flush=True)
     return MASTER_MD
 
 
@@ -282,7 +425,18 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False) -> bool:
         *extra,
     ]
     if navy and MERMAID_NAVY_CONFIG.is_file():
-        base_args.extend(["-t", "base", "-c", str(MERMAID_NAVY_CONFIG)])
+        base_args.extend(
+            [
+                "-t",
+                "base",
+                "-c",
+                str(MERMAID_NAVY_CONFIG),
+                "--size",
+                "2200",
+                "-s",
+                "2",
+            ]
+        )
     commands = [
         ["mmdc", *base_args],
         ["npx", "-y", "@mermaid-js/mermaid-cli", *base_args],
@@ -303,50 +457,63 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False) -> bool:
     return False
 
 
-def render_mermaid_blocks(md_path: Path, project_dir: Path) -> bool:
+def render_mermaid_blocks(
+    md_path: Path,
+    project_dir: Path,
+    progress: PipelineProgress | None = None,
+) -> bool:
     """Sustituye bloques ```mermaid por imágenes PNG para Pandoc PDF/HTML."""
     text = md_path.read_text(encoding="utf-8")
-    if not MERMAID_BLOCK_RE.search(text):
+    matches = list(MERMAID_BLOCK_RE.finditer(text))
+    if not matches:
         return True
 
     DIAGRAM_DIR.mkdir(parents=True, exist_ok=True)
     failures = 0
-    index = 0
+    pieces: list[str] = []
+    last = 0
+    total = len(matches)
 
-    def repl(match: re.Match[str]) -> str:
-        nonlocal index, failures
+    for index, match in enumerate(matches, start=1):
+        pieces.append(text[last:match.start()])
         body = match.group(1).strip()
         is_sequence = "sequenceDiagram" in body
         if is_sequence and "%%{init:" not in body:
             body = SEQUENCE_NAVY_INIT + body
-        index += 1
         stem = f"mermaid_{index:02d}"
         mmd_file = DIAGRAM_DIR / f"{stem}.mmd"
         png_file = DIAGRAM_DIR / f"{stem}.png"
         mmd_file.write_text(body + "\n", encoding="utf-8")
+        if progress is not None:
+            progress.mermaid(index, total, stem)
+        else:
+            print(f"Mermaid {index}/{total}  {stem}", flush=True)
 
         if not run_mmdc(mmd_file, png_file, navy=is_sequence):
             failures += 1
-            print(f"Aviso: no se pudo renderizar diagrama {stem}.mmd")
-            return match.group(0)
+            if progress is not None:
+                progress.note(f"Aviso: no se pudo renderizar diagrama {stem}.mmd")
+            else:
+                print(f"Aviso: no se pudo renderizar diagrama {stem}.mmd", flush=True)
+            pieces.append(match.group(0))
+        else:
+            try:
+                rel = png_file.relative_to(project_dir).as_posix()
+            except ValueError:
+                rel = png_file.as_posix()
+            pieces.append(f"\n![{f'Diagrama {index}'}]({rel})\n")
+        last = match.end()
 
-        try:
-            rel = png_file.relative_to(project_dir).as_posix()
-        except ValueError:
-            rel = png_file.as_posix()
-        caption = f"Diagrama {index}"
-        return f"\n![{caption}]({rel})\n"
-
-    rendered = MERMAID_BLOCK_RE.sub(repl, text)
-    md_path.write_text(rendered, encoding="utf-8")
+    pieces.append(text[last:])
+    md_path.write_text("".join(pieces), encoding="utf-8")
     if failures:
         print(
             "Instala Mermaid CLI: npm install -g @mermaid-js/mermaid-cli "
-            "o usa npx (requiere Node.js)."
+            "o usa npx (requiere Node.js).",
+            flush=True,
         )
         return False
-    if index:
-        print(f"Diagramas Mermaid renderizados: {index} -> {DIAGRAM_DIR}")
+    print(f"Diagramas Mermaid renderizados: {total} -> {DIAGRAM_DIR}", flush=True)
     return True
 
 
@@ -359,6 +526,7 @@ def run_pandoc(
     latex_header: Path | None = None,
     pdf_engine: str = "lualatex",
     work_dir: Path | None = None,
+    progress: PipelineProgress | None = None,
 ) -> bool:
     cmd: list[str] = [
         "pandoc",
@@ -390,70 +558,84 @@ def run_pandoc(
         tex_bin = str(Path(latex_bin).parent)
         env = {**os.environ, "PATH": f"{tex_bin}:{os.environ.get('PATH', '')}"}
 
-    try:
-        result = subprocess.run(
-            cmd,
-            check=True,
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
+    engine_label = (
+        f"Compilando {fmt.upper()} (Pandoc + {pdf_engine})"
+        if fmt == "pdf"
+        else "Compilando HTML (Pandoc)"
+    )
+    result = run_subprocess_with_spinner(
+        cmd,
+        engine_label,
+        cwd=cwd,
+        env=env,
+        progress=progress,
+        percent=92,
+    )
+    if result.returncode == 0:
         if result.stderr:
-            print(result.stderr, end="")
-        print(f"Salida {fmt.upper()} generada: {output}")
+            print(result.stderr, end="", flush=True)
+        print(f"Salida {fmt.upper()} generada: {output}", flush=True)
         return True
-    except subprocess.CalledProcessError as e:
-        print(f"Error al ejecutar Pandoc (código {e.returncode}).")
-        err = (e.stderr or "") + (e.stdout or "")
-        if err.strip():
-            print(err, end="")
-        if fmt == "pdf":
-            missing = re.findall(r"File `([^']+\.sty)' not found", err)
-            if missing:
-                pkgs = " ".join(p.replace(".sty", "") for p in sorted(set(missing)))
-                print()
-                print("Paquete(s) LaTeX faltante(s). En macOS con BasicTeX:")
-                print(f"  sudo tlmgr install {pkgs}")
-            else:
-                print(
-                    "Si faltan paquetes: sudo tlmgr install "
-                    + LATEX_PACKAGES_HINT
-                )
-            print("Alternativa sin LaTeX: python3 generar_pdf.py --format html")
-        return False
+
+    print(f"Error al ejecutar Pandoc (código {result.returncode}).", flush=True)
+    err = (result.stderr or "") + (result.stdout or "")
+    if err.strip():
+        print(err, end="", flush=True)
+    if fmt == "pdf":
+        missing = re.findall(r"File `([^']+\.sty)' not found", err)
+        if missing:
+            pkgs = " ".join(p.replace(".sty", "") for p in sorted(set(missing)))
+            print()
+            print("Paquete(s) LaTeX faltante(s). En macOS con BasicTeX:")
+            print(f"  sudo tlmgr install {pkgs}")
+        else:
+            print(
+                "Si faltan paquetes: sudo tlmgr install "
+                + LATEX_PACKAGES_HINT
+            )
+        print("Alternativa sin LaTeX: python3 generar_pdf.py --format html")
+    return False
 
 
 def main() -> int:
+    _enable_line_buffering()
     args = parse_args()
     project_dir = args.project_dir.resolve()
+    progress = PipelineProgress()
 
+    print("=== Cuadernillo de Arquitectura de Software ===", flush=True)
+    print(f"Proyecto: {project_dir}", flush=True)
+    print(f"Formato:  {args.format}", flush=True)
+
+    progress.stage(2, "Comprobar Pandoc")
     if not check_pandoc():
         return 1
 
     if args.format == "pdf" and not args.skip_latex_check:
+        progress.stage(4, "Comprobar LuaLaTeX")
         if not check_lualatex():
             return 1
         header = args.latex_header or DEFAULT_LATEX_HEADER
         if not header.exists():
-            print(f"Falta plantilla LaTeX: {header}")
+            print(f"Falta plantilla LaTeX: {header}", flush=True)
             return 1
 
     meta_path = args.metadata_file or DEFAULT_METADATA
     override = build_metadata_override(args)
     effective_meta = override or (meta_path if meta_path.exists() else None)
 
-    author = args.author
-    date = args.date
-
-    master = merge_chapters(project_dir, author, date)
+    progress.stage(6, "Unir capítulos")
+    master = merge_chapters(project_dir, args.author, args.date, progress)
     if not master:
         return 1
 
     if not args.skip_mermaid:
-        if not render_mermaid_blocks(master, project_dir):
-            print("Error al renderizar diagramas Mermaid.")
+        progress.stage(12, "Renderizar diagramas Mermaid")
+        if not render_mermaid_blocks(master, project_dir, progress):
+            print("Error al renderizar diagramas Mermaid.", flush=True)
             return 1
+    else:
+        progress.stage(85, "Mermaid omitido")
 
     ext = "html" if args.format == "html" else "pdf"
     default_out = BUILD_DIR / f"Cuaderno_Arquitectura.{ext}"
@@ -461,12 +643,9 @@ def main() -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
 
     css = args.css.resolve() if args.css else None
-
-    print("=== Cuadernillo de Arquitectura de Software ===")
-    print(f"Proyecto: {project_dir}")
-    print(f"Formato:  {args.format}")
-
     latex_header = args.latex_header.resolve() if args.latex_header else None
+
+    progress.stage(88, f"Compilar {args.format.upper()}")
     ok = run_pandoc(
         master,
         output,
@@ -476,11 +655,14 @@ def main() -> int:
         latex_header=latex_header,
         pdf_engine=args.pdf_engine,
         work_dir=project_dir,
+        progress=progress,
     )
 
     if override and override.exists():
         override.unlink(missing_ok=True)
 
+    if ok:
+        progress.finish(f"Salida {args.format.upper()}")
     return 0 if ok else 1
 
 
