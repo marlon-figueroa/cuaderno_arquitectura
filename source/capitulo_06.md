@@ -70,7 +70,7 @@ catalogApi:
     LOG_LEVEL: info
 ```
 
-Los doce factores no exigen Kubernetes. Exigen que **build ≠ release ≠ run**. Kubernetes es una forma de implementar *run* con réplicas y salud. Un PaaS o un servicio de contenedores gestionado puede ser suficiente; el [Capítulo 7](capitulo_07.md) muestra otra forma (*deploy* por invocación).
+Los doce factores no exigen Kubernetes. Exigen que **build**, **release** y **run** sean etapas distintas. Kubernetes es una forma de implementar *run* con réplicas y salud. Un PaaS o un servicio de contenedores gestionado puede ser suficiente; el [Capítulo 7](capitulo_07.md) muestra otra forma (*deploy* por invocación).
 
 ## 3. Contenedores frente a VMs: imágenes, registries e inmutabilidad
 
@@ -91,7 +91,7 @@ El inventario legacy del [Capítulo 1](capitulo_01.md) puede seguir en una VM o 
 
 La imagen es el **binario de despliegue**: código, runtime y dependencias OS mínimas. Buenas prácticas arquitectónicas (no receta de Dockerfile):
 
-- **Una responsabilidad por imagen** alineada al contenedor C4 (API de catálogo ≠ worker de envíos).
+- **Una responsabilidad por imagen** alineada al contenedor C4 (API de catálogo distinta del worker de envíos).
 - **Usuario no root**, superficie mínima (*distroless* o equivalente): menos CVE, menos “entro y debugueo en prod”.
 - **Build en CI**, no en el portátil del último en salir el viernes.
 - **Inmutabilidad**: no `apt-get update` dentro del contenedor en ejecución; no montar código de desarrollo en producción.

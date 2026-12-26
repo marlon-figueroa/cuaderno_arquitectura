@@ -99,7 +99,7 @@ La factura FaaS típica tiene dos ejes: **número de invocaciones** y **GB-segun
 
 Ejemplo de orden de magnitud para el marketplace. Webhook de pago: 2 millones de invocaciones al mes, 512 MB, 200 ms.
 
-- GB-segundo ≈ 2e6 × 0,5 GB × 0,2 s = 200 000 GB-s.
+- GB-segundo ~ 2e6 x 0,5 GB x 0,2 s = 200 000 GB-s.
 - En tarifas públicas habituales de hiperescalador, esa línea es barata frente a una réplica de contenedor 24/7.
 - Si la misma función hace un `sleep` de 8 s esperando a un SOAP legacy, el GB-segundo se dispara ×40 y además ocupas concurrencia. Ahí serverless se vuelve caro **y** frágil.
 

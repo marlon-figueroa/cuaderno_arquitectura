@@ -491,7 +491,7 @@ Entrega sugerida: `imagenes/lab05-mapa-apis.md` con la tabla, un diagrama Mermai
 
 **Rate limiting**: 120 GET/min por IP en catálogo; 10 POST/s por usuario en checkout; 5 000 PUT/h por API key en ofertas.
 
-**ACL**: `offerId` ↔ material SAP; `availableForSale` proyectado desde tres estados de almacén; no se expone el centro logístico interno en la SPA.
+**ACL**: `offerId` mapea a material SAP; `availableForSale` proyectado desde tres estados de almacén; no se expone el centro logístico interno en la SPA.
 
 **Mini-ADR**: *Contexto*: el vendedor necesita saber el pedido pagado en menos de un minuto. *Decisión*: webhook `order.paid` firmado, reintentos 3 veces, idempotencia por `eventId`. *Alternativa descartada*: el vendedor hace *polling* cada 5 s (tumba Orders API). *Consecuencias*: eventual consistency; hay que operar DLQ de webhooks. *Estado*: aceptada.
 

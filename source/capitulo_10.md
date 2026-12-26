@@ -88,7 +88,7 @@ flowchart LR
 
 - **HTTP**: el gateway genera o reenvía `traceparent`. Cada cliente HTTP interno lo reinyecta. El Circuit Breaker **no** debe crear un `traceId` nuevo: envuelve el span, no borra el contexto.
 - **Eventos (Capítulo 4)**: el envelope del mensaje incluye `traceId`, `spanId` padre y `orderId`. El consumidor crea un span hijo, no una traza huérfana. Así el correo que llegó tarde se une al cobro de hace doce minutos.
-- **Callbacks de pasarela**: el webhook llega **sin** el `traceId` original. Diseño: persistir `providerRef` ↔ `orderId` ↔ `traceId` (o al menos `orderId`) al crear el PaymentIntent, para **reanudar** la correlación al recibir el callback. Si no, el cobro asíncrono es un agujero negro.
+- **Callbacks de pasarela**: el webhook llega **sin** el `traceId` original. Diseño: persistir `providerRef` / `orderId` / `traceId` (o al menos `orderId`) al crear el PaymentIntent, para **reanudar** la correlación al recibir el callback. Si no, el cobro asíncrono es un agujero negro.
 
 ```typescript
 type EventEnvelope<T> = {
@@ -334,7 +334,7 @@ Soporte y producto pueden tener un tablero distinto: conversiones, funnels, tick
 - [ ] Al menos un SLI asíncrono (lag, confirmación, DLQ), no solo HTTP.
 - [ ] El Circuit Breaker aparece como señal y como efecto en el estado del pedido (fail-safe).
 - [ ] `traceId` cruza un evento; el webhook de pago se correlaciona por `orderId` o `providerRef`.
-- [ ] El tablero cabe en una pantalla mental (≤ 6 paneles) y las alertas son de síntoma.
+- [ ] El tablero cabe en una pantalla mental (6 paneles o menos) y las alertas son de síntoma.
 - [ ] El experimento de caos es en staging/sandbox, con hipótesis y aborto; no hay instrucciones de ataque.
 
 Entrega sugerida: `imagenes/lab10-slo-tablero.md` con tabla de SLO, política de presupuesto y diagrama Mermaid del viaje de correlación.

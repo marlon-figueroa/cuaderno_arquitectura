@@ -89,7 +89,7 @@ El Capítulo 1 ya puso el **inventario legacy** en el C4 de contexto: no es una 
 | **Criticidad de negocio** | Si desaparece 1 h, ¿qué deja de venderse? | Sin stock fiable no hay checkout honesto |
 | **Frecuencia de cambio** | ¿Cuántas veces al mes *necesitamos* cambiarlo? | Reglas de reserva casi nunca; mapeo de SKU sí |
 | **Superficie de integración** | ¿Cuántos consumidores y con qué contrato? | API SOAP, fichero nocturno, pantalla de almacén |
-| **Calidad de datos** | ¿Hay un dueño, un identificador, una verdad? | SKU interno ≠ SKU de vendedor ≠ EAN |
+| **Calidad de datos** | ¿Hay un dueño, un identificador, una verdad? | SKU interno no es SKU de vendedor ni EAN |
 | **Observabilidad** | ¿Hay traza, lag, error rate? | A menudo solo un log en el servidor del conector |
 | **Seguridad y cumplimiento** | ¿Credenciales, red, datos personales? | Cuenta de servicio compartida; red plana |
 | **Conocimiento** | ¿Quién puede cambiarlo con seguridad? | Un operador y un analista del ERP |
