@@ -411,6 +411,60 @@ sequenceDiagram
 
 Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en semiabierto. Encaja con timeouts, reintentos con backoff y bulkheads. Detalle y combinación con eventos en el **Capítulo 5**.
 
+## 8. Errores frecuentes en el marketplace
+
+El C4, los escenarios y la mini-ADR de este capítulo se revisan juntos. En el hilo B2C —comprador, vendedor, pasarela, inventario legacy, soporte— los mismos fallos reaparecen aunque el equipo haya leído SOLID. No son faltas de redacción: impiden elegir caché, puerto o timeout. Esta sección no reescribe las anteriores; nombra el error, la causa y la corrección que el laboratorio puede comprobar.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| C4 de contexto con stores | El nivel 1 muestra PostgreSQL y Redis como cajas junto al comprador | Se dibuja el interior porque “así se entiende el sistema” | Contexto: comprador, vendedor, soporte, pasarela, inventario legacy. Stores en nivel 2 |
+| Escenario sin medida | “El catálogo debe aguantar el 11.11” o “el checkout responde bien” | El horizonte de campaña se confunde con un umbral | Fuente, estímulo, artefacto y medida: p95 menor que 400 ms; error menor que 0,1 %; checkout sin degradar |
+| Checkout que espera SMTP | p95 de `placeOrder` sube cuando el correo está lento | `OrderWriter` abre SMTP en el mismo request | El correo reacciona después; el C4-3 deja `OrderWriter` persistiendo el pedido, no enviando HTML |
+| Precio de listado usado en el cobro | Un listing muestra 199 y el cobro toma ese número de Redis | La tarjeta cacheada se trata como verdad de checkout | ADR-012 (Capítulo 2): listados pueden ir 60 s atrasados; `CheckoutPricing.quote` lee PostgreSQL |
+| Microservicios el día uno | Veinte cajas “para escalar” con un equipo de seis | El estilo se elige por moda, no por escenario | Monolito modular primero (Capítulo 4); extraer solo si duele PCI, on-call o escala |
+| Circuit Breaker de tutorial | Timeout de 30 s hacia la pasarela; el comprador ve la SPA colgada | Se copia el patrón sin escenario ni parámetros | Timeout menor que el del cliente HTTP; fail-fast; ADR con umbral y tiempo en abierto |
+
+El diagrama siguiente muestra el error de zoom: Redis y PostgreSQL no son actores. La corrección sube el C4 al nivel 1 de negocio y deja los stores para contenedores.
+
+```mermaid
+flowchart LR
+  comprador[Comprador]
+  marketplace[Marketplace B2C]
+  vendedor[Vendedor]
+  pasarela[Pasarela de pago]
+  legado[Inventario legacy]
+  redisBox[(Redis)]
+  pgBox[(PostgreSQL)]
+  comprador -->|compra| marketplace
+  vendedor -->|publica| marketplace
+  marketplace -->|cobra| pasarela
+  marketplace -->|reserva| legado
+  marketplace -.->|error de zoom| redisBox
+  marketplace -.->|error de zoom| pgBox
+```
+
+Lee las flechas punteadas como el fallo: si el contexto necesita un cilindro, todavía estás dibujando el interior. El nivel 1 nombra quién compra, quién publica y qué sistemas externos condicionan el diseño. Redis puede aparecer en contenedores cuando discutas ADR-012; nunca como persona u organización.
+
+> **Detén y diseña.** Toma el C4 de contexto de tu entrega (o el del ejemplo A). Tacha cualquier cilindro, framework o cola. ¿Siguen visibles el comprador, el vendedor, la pasarela y el inventario legacy? Si al quitar Redis el diagrama deja de contar una historia de negocio, el zoom estaba en el nivel equivocado. Escribe un escenario de catálogo con medida y una frase: el checkout no lee esa caché.
+
+### El 11.11 no es una medida
+
+Producto dice “hay que aguantar el 11.11”. Arquitectura responde con un escenario: fuente comprador anónimo; estímulo pico histórico más un 20 %; artefacto API de catálogo; medida p95 menor que 400 ms y error menor que 0,1 %; no-regresión: el p95 de `POST /checkout` no sube más de 50 ms respecto a la hora valle. Con eso ya se discute si basta Redis (mini-ADR de la sección 5) o si hace falta otra táctica. Sin medida, cada stakeholder imagina un número distinto y el equipo optimiza lo que duele esta semana.
+
+Un anti-ejemplo de la misma familia mezcla tres atributos: “checkout rápido, seguro y mantenible”. Pártelo. Rendimiento: p95 de checkout menor que 500 ms. Seguridad: el 100 % de rutas de cobro rechazan petición sin JWT válido (ADR-010). Mantenibilidad: un test de arquitectura falla si checkout importa `catalog.internal`. Tres veredictos, tres pruebas.
+
+### OrderWriter no envía el correo
+
+En el C4-3 de checkout, `Cart` carga el carrito, `Pricing` recalcula el total y `OrderWriter` persiste el pedido. Si `OrderWriter` también abre SMTP, el escenario de p95 menor que 500 ms queda rehén de un proveedor de correo. El síntoma en producción es un checkout “lento” el día que el SMTP degrada, aunque PostgreSQL y la pasarela estén sanos. La corrección es de responsabilidad: el pedido queda escrito; el aviso sale por un worker. El Capítulo 5 convertirá ese aviso en `OrderPaid` por outbox. Aquí basta con no meter el correo en el camino crítico del C4-3.
+
+Nombres que ayudan en revisión: `CatalogReader` para el listing comprable, `PaymentPort` para el cobro, `StockPort` hacia el adaptador de inventario. Si el diagrama de componentes muestra `nodemailer` o el SDK de la pasarela como si fueran dominio, el nivel 3 bajó al código sin ganar arquitectura.
+
+### Mini-ADR que no decide
+
+“Usaremos Redis porque es buena práctica” no es una decisión. Faltan fuerzas (pico 11.11, inventario legacy lento), alternativa (réplica de lectura, solo índice) y deuda (staleness de 60 s en tarjetas). La mini-ADR usable del marketplace dice: listados en Redis con TTL de 60 s; checkout no lee esa caché; alternativa descartada: réplica sola, insuficiente en picos históricos. El Capítulo 2 convertirá ese texto en ADR-012 con hit ratio y fecha de revisión. En este capítulo el listón es más bajo y más estricto: si no hay alternativa descartada, todavía no hay decisión.
+
+El mismo listón aplica al Circuit Breaker. Copiar tres estados sin timeout, umbral ni escenario (“pasarela lenta el 11.11”) deja el patrón en el dibujo. Escribe: timeout 2 s, umbral de fallos, tiempo en abierto; el catálogo anónimo no depende de ese breaker. El Capítulo 5 lo volverá obligatorio en el conector de cobro.
+
 ## Resumen del capítulo
 
 1. La arquitectura define estructuras y decisiones difíciles de revertir; comunica entre negocio y tecnología.
@@ -525,6 +579,25 @@ flowchart LR
 **Escenario (disponibilidad de agenda).** Fuente: recepción en hora punta de lunes. Estímulo: 80 confirmaciones por minuto y el laboratorio externo tarda 8 s en acusar una orden. Artefacto: API de agenda. Respuesta: confirmar o cancelar una cita no espera al laboratorio. Medida: p95 de `confirmAppointment` menor que 400 ms; la orden de laboratorio puede quedar “pendiente de envío” hasta 2 minutos, con reintento visible para recepción.
 
 **Mini-ADR.** *Contexto:* el lunes la agenda se bloqueaba cuando el laboratorio no respondía; las citas ya confirmadas no deben depender de ese ACK. *Decisión:* agenda confirma en local y publica la orden por el adaptador; el laboratorio es asíncrono respecto al calendario. *Alternativa descartada:* llamada síncrona al laboratorio dentro de `confirmAppointment` (el p95 de agenda queda rehén de un tercero). *Consecuencias:* recepción ve citas confirmadas con orden aún no acusada; hace falta una cola y un estado “orden pendiente”; se gana disponibilidad del calendario. *Estado:* aceptada.
+
+Tres escenarios más, con la misma plantilla, cierran el hueco que deja un solo atributo. El laboratorio pide tres; la clínica no se salva con “la agenda debe ir bien”.
+
+| Atributo | Fuente y estímulo | Artefacto | Medida |
+|----------|-------------------|-----------|--------|
+| Disponibilidad de agenda | Recepción, 80 confirmaciones/min, laboratorio a 8 s | API de agenda | p95 de `confirmAppointment` menor que 400 ms; orden pendiente hasta 2 min |
+| Confidencialidad del padrón | Operador de recepción consulta un paciente | API de padrón | 100 % de lecturas exigen sesión de recepción; un paciente no lee el expediente de otro |
+| Mantenibilidad del adaptador | El laboratorio cambia el código de acuse | Módulo agenda | Un test de arquitectura falla si `AppointmentBook` importa el cliente HL7 |
+
+```yaml
+# Mini-ADR conceptual (clinica) — no es un producto concreto
+id: ADR-C1
+titulo: Agenda no espera el ACK del laboratorio
+estado: aceptada
+escenario: p95 confirmAppointment <= 400 ms
+alternativa_descartada: llamada sincrona al laboratorio en confirmAppointment
+deuda: "orden pendiente visible hasta 2 min"
+revision: primer lunes con mas de 5 ordenes pendientes > 2 min
+```
 
 Los artefactos son los mismos que en el ejemplo A: contexto sin bases de datos, contenedores con una frase de responsabilidad, un escenario con medida, una mini-ADR con alternativa. Cambia el lenguaje (cita, hueco, orden de laboratorio); no cambia el método. El Capítulo 3 retomará esta clínica para el mapa de contextos; aquí no hace falta DDD completo.
 

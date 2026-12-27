@@ -502,6 +502,61 @@ No hace falta un documento de DDD de ochenta páginas. El glosario, el mapa, las
 
 El Capítulo 2 pidió gobierno. Una fitness function sencilla: un test de arquitectura que falle si `checkout` importa `catalog.internal` o si `Order` importa SMTP. Otra: revisar el glosario contra los tickets de soporte. Si soporte sigue diciendo “pagó” para un intento `UNKNOWN`, el lenguaje no está ubicuo.
 
+## 9. Errores frecuentes en el marketplace
+
+El mapa, el glosario y el agregado `Order` se perforan en el día a día aunque el diagrama de contextos esté colgado en la wiki. En el hilo B2C el dinero y el stock se cruzan: un término aplastado o un import ilegal cobra de más o vende lo que el legado no tiene. Esta sección no sustituye los anti-patrones de la sección 7; los aterriza en síntomas que soporte y on-call ya nombran.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| Un solo `status = paid` | “Pagó y no hay pedido” o pedido pagado con intento `UNKNOWN` | Pedido, intento de cobro y reserva se aplastan en una palabra | Tres dueños: checkout escribe `Order`, pagos `PaymentAttempt`, inventario `StockReservation` |
+| Checkout importa `Listing` | Un cambio de precio en catálogo reescribe el recibo | El `listingId` dejó de ser opaco; hay JOIN a `listings.price` | Congelar precio y título en `OrderLine`; `CatalogReader.getPurchasable` solo antes de confirmar |
+| Soporte hace `UPDATE orders` | Un reembolso “arreglado” en el ticket deja pagos y checkout mentirosos | Soporte no tiene agregado propio; usa la tabla ajena | Ticket y disputa en soporte; reembolso se pide a pagos; checkout reacciona |
+| ACL saltada | Checkout habla `SKU`, `WH_QTY`, `HOLD_CD` | El SOAP del legado se filtró al dominio | Inventario traduce a `reservationId` y caducidad; timeout no es “sin stock” |
+| `common` con `Order` | Un cambio de `Status` exige tren de releases | Shared kernel accidental | Como mucho `Money` y `SellerId`; `Order` no sale de checkout |
+| Callback marca pagado | HTTP 200 de la pasarela pone `orders.status = paid` | La invariante vive en el adaptador, no en el agregado | `Order.markPaid` exige monto capturado igual al total recalculado |
+
+El diagrama muestra la corrección del primer error: tres hechos, tres dueños. Un `UPDATE` que ponga `paid = true` y `stock = stock - 1` borra esas flechas.
+
+```mermaid
+flowchart LR
+  checkoutCtx[Checkout]
+  pagosCtx[Pagos]
+  inventarioAcl[Inventario ACL]
+  legado[Inventario legacy]
+  pedido[Order]
+  intento[PaymentAttempt]
+  reserva[StockReservation]
+  checkoutCtx --> pedido
+  pagosCtx --> intento
+  inventarioAcl --> reserva
+  reserva -->|SOAP| legado
+  pedido -->|pide cobro| intento
+  pedido -->|pide reserva| reserva
+  intento -->|monto capturado| pedido
+```
+
+Lee el flujo: el pedido no escribe el intento ni la reserva. Pagos no conoce `OrderLine`. Inventario no es maestro del almacén. Si tu código tiene una sola clase `PaymentService` que toca las tres cajas, el mapa de la sección 6 todavía no llegó al repositorio.
+
+> **Detén y diseña.** Elige un ticket reciente de soporte que diga “el cliente pagó”. Abre el sistema y anota qué hay de verdad: ¿existe `Order`? ¿el `PaymentAttempt` está `CAPTURED`, `DECLINED` o `UNKNOWN`? ¿la `StockReservation` sigue viva? Si las tres respuestas no caben en el ticket, el lenguaje ubicuo no está en la herramienta. Escribe el término que falta y el contexto dueño.
+
+### El listing opaco no es un detalle de ORM
+
+Checkout guarda `listingId` y una copia de precio y título. El error frecuente es “completar” el pedido con un JOIN a `listings` para mostrar el recibo. El viernes el vendedor edita el listing y el comprador ve otro precio que el cobrado. Soporte no puede explicar el cargo. La corrección es de frontera: `getPurchasable` se llama **antes** de confirmar; después, el precio del pedido es el de la línea. Un test de arquitectura falla si `checkout` importa `catalog.internal`. El Capítulo 4 convertirá esa regla en diente de monolito modular; aquí protege el lenguaje.
+
+`PurchasableListing` es published language: identificador, vendedor, precio, título, disponibilidad. No lleva `listing_media` ni el HTML de la ficha. Si checkout necesita la galería para cobrar, el puerto está mal recortado.
+
+### UNKNOWN no se recobra a ciegas
+
+Pagos distingue `PaymentAttemptDeclined`, `PaymentAttemptUnknown` y `OrderCannotMarkPaid`. El error de producto es reintentar `charge` tras un timeout sin la misma `idempotencyKey`. El comprador paga dos veces. El error de lenguaje es que soporte lea “falló el pago” cuando el intento quedó `UNKNOWN`: hay que consultar a la pasarela, no crear otro intento. La mini-ADR del laboratorio (límite checkout / pagos) existe para esto: el callback entra por pagos; checkout solo marca pagado si el monto coincide con el total recalculado.
+
+Si la reserva caducó y el cobro existió, el pedido no “tiene stock”. Entra compensación (Capítulo 5), no un `UPDATE` local de cantidad. `StockReservationExpired` es un hecho de inventario, no un bug de caché de catálogo.
+
+### Soporte lee; no escribe el pedido
+
+El contexto de soporte ve pedido, intento y envío. El atajo es un backoffice que “corrige” `orders.status` a `refunded`. Eso perfora dos fronteras: checkout pierde la máquina de estados y pagos pierde el rastro del reembolso. La corrección: el ticket es el agregado de soporte; el operador pide reembolso a pagos; checkout reacciona al hecho. Un test útil: el repositorio de soporte no importa el cliente SQL de `orders`. El Capítulo 6 expondrá la vista de pedido como open host; el modelo interno se queda en checkout.
+
+El mismo criterio aplica al shared kernel. `Money` puede discutirse. `Status` global no: el ciclo de vida de `Order` no es el de `PaymentAttempt` ni el de `Shipment`. Si dos contextos necesitan saber si un pedido está pagado, checkout publica una vista o un hecho, no una tabla compartida.
+
 ## Resumen del capítulo
 
 1. El **dominio** precede al estilo de despliegue: partir por carpetas técnicas acopla cada cambio a controladores, servicios, repositorios y utilidades, aunque el sistema sea un solo proceso.
@@ -620,7 +675,39 @@ flowchart LR
 
 **Mini-ADR:** la cita no guarda el HL7. Atención pide la orden por `LabPort`. Alternativa descartada: que agenda llame al laboratorio. Un resultado tardío no bloquea el calendario.
 
-Mismos artefactos que en A. Cambia el lenguaje; no cambia el método.
+Los puertos de la clínica siguen el mismo recorte que `PaymentPort` y `StockPort`: lenguaje del contexto, sin verbo HTTP ni HL7 crudo. Un timeout del laboratorio es incertidumbre, no “muestra perdida”.
+
+```typescript
+// Puertos conceptuales de la clinica. Sin framework.
+export type LabOrderCommand = {
+  encounterId: string;
+  patientId: string; // opaco
+  tests: string[];
+  idempotencyKey: string;
+};
+
+export type LabOrderResult =
+  | { kind: "accepted"; labOrderId: string }
+  | { kind: "rejected"; reason: string }
+  | { kind: "unknown"; labOrderId: string };
+
+export interface LabPort {
+  submitOrder(command: LabOrderCommand): Promise<LabOrderResult>;
+}
+
+export interface ConfirmAppointment {
+  execute(appointmentId: string): Promise<void>;
+}
+```
+
+| Hecho cotidiano | Término ubicuo | Dueño | Qué no es |
+|-----------------|----------------|-------|-----------|
+| “El paciente ya tiene hora” | Cita confirmada | Agenda | Encuentro clínico |
+| “Mandamos el tubo” | Muestra enviada | Laboratorio (ACL) | Orden interna de atención |
+| “Llegó el informe” | Resultado traducido | Atención | HL7 crudo del externo |
+| “Hay que cobrar el copago” | Factura | Facturación | Precio del hueco |
+
+Mismos artefactos que en A. Cambia el lenguaje; no cambia el método. Agenda no importa el cliente HL7: `ConfirmAppointment` no espera al laboratorio, igual que el C4 del Capítulo 1 no ponía al laboratorio dentro de `confirmAppointment`. Si `LabPort.submitOrder` devuelve `unknown`, atención consulta; no reenvía la orden con otra clave. Esa disciplina es la de `PaymentAttemptUnknown` en el marketplace, con otro vocabulario.
 
 ### Ejemplo C (anti-ejemplo): el contexto “Core”
 

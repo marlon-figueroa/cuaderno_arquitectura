@@ -416,6 +416,56 @@ Cada porqué debe comprobarse con una traza, un log o una métrica del tablero m
 
 El postmortem no pide “subir réplicas”: el tramo dueño era la pasarela. Tampoco pide 40 paneles: pide que el panel 3 (breaker y p95 hacia Payments) hubiera alertado. El freeze se levanta cuando el canary no quema presupuesto en 6 h y el ensayo de latencia en staging abre el breaker. Un webhook huérfano usa la misma plantilla; si el quinto porqué es “no persistimos el puente”, la acción es de correlación. Si cambia el timeout, la mini-ADR del Capítulo 2 se enmienda. El Capítulo 14 tratará esa deuda: un breaker copiado sin SLO es interés operativo.
 
+## 9. Errores frecuentes en el marketplace
+
+Un checkout distribuido se diagnostica mal cuando las señales existen y no se pueden unir, o cuando el tablero mira la CPU y el comprador mira un 5xx. Esta sección recoge seis errores del hilo B2C. Cada fila nombra el síntoma de usuario u operación, la causa de diseño y la corrección que el laboratorio puede exigir. El anti-ejemplo C (40 paneles y CPU de pod) es el retrato conjunto de varios de ellos.
+
+| Error | Síntoma | Causa de diseño | Corrección |
+|-------|---------|-----------------|------------|
+| Traza huérfana en el worker | “Pagué y no llegó el correo”; nadie une cobro y envío | El envelope de `OrderPlaced` no lleva `traceId` | Envelope con `traceId`, `orderId` y span hijo en el consumidor |
+| Webhook sin puente | Pedido cobrado sin traza; o cobro sin pedido | No se persistió `providerRef` / `orderId` / `traceId` al crear el intent | Fila puente; cuarentena si `providerRef` no existe |
+| SLI que mezcla “sin stock” con 5xx | El presupuesto se quema en rechazos de negocio | El denominador no distingue infra de dominio | `éxitos / (éxitos + fallos de infra)`; el `out_of_stock` fuera |
+| Alerta por CPU de pod | Guardia a las 3:00 por un martes sano; 5xx con CPU al 40 % | Se alertó la causa incierta, no el síntoma | Alertas de cobro, breaker, DLQ y frescura; runbook de una página |
+| `userId` como etiqueta de métrica | El backend de series revienta; PII en el TSDB | Se confundió log con métrica | Baja cardinalidad en métricas; `orderId` en log y traza |
+| Canary sin SLI por versión | Se promueve un release que duplica errores | El flag no dimensiona el ratio de checkout | Comparar SLI canary vs estable; rollback por presupuesto, no por opinión |
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant checkoutApi as Checkout
+  participant puentePago as Puente de pago
+  participant webhookPago as Webhook
+  participant busEventos as Eventos
+  checkoutApi->>puentePago: guardar orderId providerRef traceId
+  webhookPago->>puentePago: buscar providerRef
+  puentePago-->>webhookPago: orderId y traceId original
+  webhookPago->>busEventos: OrderPaid con traceId
+```
+
+El diagrama es el mínimo para no perder el cobro asíncrono. Sin la fila puente, el Capítulo 5 deja el callback desacoplado y este capítulo no puede unir el timeout del POST con el `paid` que sí ocurrió.
+
+> **Detén y diseña.** Elige **un** error de la tabla. Escribe el SLI que se rompería, el identificador (`traceId`, `orderId` o `providerRef`) que soporte usaría, y la alerta de síntoma que pondrías en lugar de `cpu_pod > 70 %`.
+
+### Perder el hilo entre el POST y el correo
+
+El comprador no vive en un solo proceso. El síntoma clásico es “pagué y no me llegó el correo”. Si el worker abre una traza nueva, operaciones ve dos historias: un checkout verde y un correo tarde. La métrica de lag puede estar alta y nadie sabe qué `orderId` duele.
+
+La corrección es el envelope de la sección 2: `traceId`, `spanId` padre y `orderId` viajan con `OrderPlaced`. El consumidor crea un span hijo. El Circuit Breaker no genera un `traceId` nuevo. El tablero de un `orderId` muestra cobro síncrono y confirmación asíncrona en la misma línea de tiempo. Soporte no pide `traceId` al comprador: pide el código de incidencia derivado del pedido. Si el laboratorio dibuja la cola y no dibuja el identificador, el desacoplamiento temporal ya autorizó a perder el hilo.
+
+### Un SLI que castiga el “sin stock”
+
+“El checkout está al 97 %” no dice nada si el 3 % mezcla timeout de pasarela, fail-fast del breaker y `out_of_stock`. El rechazo de negocio es un éxito del dominio: el sistema dijo la verdad. Contarlo como fallo de infraestructura congela deploys por un catálogo honesto, o peor, empuja a esconder el sin-stock para “salvar el SLO”.
+
+La corrección es la fórmula de la sección 3. Numerador: pedidos `paid` o rechazo de negocio explícito (`out_of_stock`, `card_declined`). Denominador: esos más fallos de infra (5xx, timeout, breaker abierto). El p95 del Capítulo 10 es presupuesto de diseño; el SLO de latencia vigila la ventana, no cada petición de 1 200 ms. Un marketplace de picos 11.11 puede pactar catálogo más laxo y cobro estricto. El catálogo degrada; el cobro no marca pagado si la pasarela no confirma (Capítulo 12).
+
+### Tablero de síntoma, no de causa
+
+Cuarenta gráficos de CPU, memoria, GC y réplicas no caben en una pantalla de incidente. La alerta `cpu_pod > 70 %` despierta a alguien cuando el martes está sano y calla cuando el checkout está en 5xx con CPU al 40 %. El postmortem de la sección 8 lo ilustra: el breaker no abrió porque el umbral miraba 5xx y la pasarela devolvía 200 lentos.
+
+La corrección es el tablero mínimo: ratio de cobro y presupuesto, p95 de checkout frente al span de pasarela, estado del breaker, lag y DLQ, errores por versión canary, callbacks rechazados. Cada alerta tiene runbook: qué SLO toca, qué traza buscar, cuándo escalar a la pasarela, cuándo rollback. El caos ligero inyecta latencia, no solo error, porque el incidente real fue lentitud. Un postmortem que termina en “reiniciamos el pod” no nombra presupuesto quemado ni quinto porqué: no cierra el error, lo archiva.
+
+Estos seis errores se refuerzan. Sin correlación no hay postmortem comprobable. Sin SLI honesto no hay presupuesto. Sin alerta de síntoma el presupuesto se quema en silencio. El laboratorio no está terminado si entrega un dashboard de infraestructura y un SLO sin denominador.
+
 ## Resumen del capítulo
 
 1. Observabilidad permite inferir el estado interno con logs, métricas y trazas; monitoreo de recursos no basta para un checkout distribuido.
@@ -549,6 +599,16 @@ El dominio cambia; los artefactos no. Una operadora vende **recargas** de saldo 
 **Postmortem de ejemplo.** 9 min de recargas en 5xx un viernes de quincena. SLI de acreditación al 34 %. Presupuesto de 30 días: −0,15 puntos. Porqués: el core encoló créditos; timeout de 10 s; breaker solo por 5xx; el core devolvía 200 lentos; el caos de staging solo inyectaba error. Acciones: timeout 1,5 s, breaker por latencia, alerta de p95 del core, ficha de caos con delay.
 
 Los números cambian; la forma no: tres SLO, puente, tablero de síntoma, caos en sandbox, postmortem anclado al presupuesto.
+
+**Puente de la recarga y dos callbacks.** Una recarga puede tener dos avisos asíncronos: el del agregador de pago y, si el core es legado, el de acreditación. Al crear el intento se persiste `topupId`, `providerRef` y `traceId`. El callback reanuda por `providerRef`. Si el core confirma por fichero, la fila guarda también `coreRef`. Un aviso sin puente va a cuarentena: no se acredita porque el MSISDN coincida. El segundo aviso con el mismo `providerRef` no vuelve a sumar saldo.
+
+| Instante | SLI que cierra | Qué no contar como éxito |
+|----------|----------------|--------------------------|
+| Callback del agregador | Cobro confirmado | Callback sin firma o huérfano |
+| Crédito en el core | Acreditación (SLO 1) | Cobro OK y saldo no movido |
+| SMS o push | Frescura (SLO 3) | Recarga acreditada sin aviso en 60 s |
+
+El MSISDN no es etiqueta de métrica: va al log seudonimizado. Un callback completo en claro es un incidente de minimización (Capítulo 12). En sandbox, delay de 3 s en el stub del core: timeout, breaker, cero acreditaciones espurias. Si el canary quema el 0,3 % en 6 h, se revierte la versión.
 
 ### Ejemplo C — Anti-ejemplo: 40 paneles y CPU de pod
 

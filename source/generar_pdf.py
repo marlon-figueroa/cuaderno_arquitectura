@@ -498,13 +498,24 @@ def render_mermaid_blocks(
         stem = f"mermaid_{index:02d}"
         mmd_file = DIAGRAM_DIR / f"{stem}.mmd"
         png_file = DIAGRAM_DIR / f"{stem}.png"
-        mmd_file.write_text(body + "\n", encoding="utf-8")
+        mmd_body = body + "\n"
+        unchanged = (
+            mmd_file.is_file()
+            and mmd_file.read_text(encoding="utf-8") == mmd_body
+            and png_file.is_file()
+        )
+        if not unchanged:
+            mmd_file.write_text(mmd_body, encoding="utf-8")
         if progress is not None:
             progress.mermaid(index, total, stem)
         else:
             print(f"Mermaid {index}/{total}  {stem}", flush=True)
 
-        if not run_mmdc(mmd_file, png_file, navy=is_sequence, bw=is_bw):
+        if unchanged:
+            rendered = True
+        else:
+            rendered = run_mmdc(mmd_file, png_file, navy=is_sequence, bw=is_bw)
+        if not rendered:
             failures += 1
             if progress is not None:
                 progress.note(f"Aviso: no se pudo renderizar diagrama {stem}.mmd")

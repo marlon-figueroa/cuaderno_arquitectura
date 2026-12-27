@@ -544,6 +544,65 @@ Guía corta:
 
 **ADR-018 sustituida.** El Capítulo 2 dejó el cobro síncrono y el stock “abierto”. Tras las secciones 1 y 5, el registro vigente es: reservar stock **antes** de capturar; `OrderPaid` (outbox) para correo, envío y comisión. La versión del Capítulo 2 no se borra: queda **sustituida**, con el motivo “el invariante no vender de más no admite aplazamiento opaco”. El laboratorio de abajo te pide reescribir esa ADR.
 
+## 9. Errores frecuentes en el marketplace
+
+Los patrones de este capítulo fallan en producción cuando el conector miente: doble escritura, evento que es la fila `orders`, reintento de cobro sin clave, DLQ que nadie mira. En el hilo B2C el comprador ya pulsó “Pagar”. El error no es “no usar Kafka”; es perder el hecho, duplicar el manifiesto o vender sin reserva. Esta sección aterriza outbox, inbox, idempotencia y ADR-018 en síntomas de checkout.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| Doble escritura pedido/evento | Pedido `Pagado` sin `OrderPaid`, o hecho sin pedido | `UPDATE orders` y `send` al broker en dos I/O | Outbox en la misma transacción; publicador idempotente |
+| Agregado `Order` como evento | Un `ALTER` de checkout rompe envíos y comisiones | Se publicó el modelo interno, no el published language | `OrderPaid` v1 mínimo: `orderId`, `amount`, `sellerIds`, `eventId` |
+| Consumidor sin inbox | Dos manifiestos del mismo pedido | Entrega al menos una vez; ack antes del commit | Inbox por `eventId` + unique `order_id`; ack **después** del commit |
+| Recobrar tras timeout | El comprador paga dos veces | `gateway.charge` se reintenta sin `idempotencyKey` | Clave `order_{id}_charge`; consultar si el intento quedó `UNKNOWN` |
+| Reserva en cola opaca | La UI dice “pagado” y almacén no tiene unidades | Asíncrono para esconder latencia del legado | ADR-018 sustituida: reservar **antes** de capturar; si el legado no responde, no se cobra |
+| DLQ como papelera | El comprador pagó y envíos no arrancó; nadie alerta | Mensajes venenosos y 503 van al mismo saco invisible | JSON sin `orderId`: DLQ inmediata; 503: retry con backoff; alerta de tamaño de DLQ |
+
+El diagrama muestra la corrección del primer error: el pedido y el outbox se confirman juntos; envíos solo crea el manifiesto si el inbox no había visto ese `eventId`.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant checkoutApi as checkout
+  participant ordersDb as PostgreSQL
+  participant publisher as publicador
+  participant broker as broker
+  participant shipping as envios
+  participant inboxShip as inbox envios
+  checkoutApi->>ordersDb: Pagado + outbox OrderPaid
+  publisher->>ordersDb: leer pendientes
+  publisher->>broker: OrderPaid eventId
+  broker->>shipping: entregar
+  shipping->>inboxShip: insert eventId
+  alt primera vez
+    shipping->>inboxShip: shipment unique orderId
+    shipping-->>broker: ack tras commit
+  else duplicado
+    shipping-->>broker: ack sin segundo manifiesto
+  end
+```
+
+Si el publicador muere después de enviar y antes de marcar la fila, el broker reentrega. El inbox encuentra el `eventId` y no crea otro manifiesto. Ack antes del commit pierde el hecho: el broker cree que envíos terminó y el manifiesto no existe.
+
+> **Detén y diseña.** Sigue un `placeOrder` del ejemplo A. Marca qué es síncrono (reserva, cobro, persistir pedido + outbox) y qué es `OrderPaid`. Pregunta: si el proceso muere entre el `UPDATE` y el publish, ¿qué ve el comprador y qué ve envíos? Si la respuesta es “depende”, todavía hay doble escritura. Escribe la clave de idempotencia del cobro y la PK del inbox de envíos.
+
+### Reservar antes de capturar no es un detalle de cola
+
+ADR-018 quedó sustituida porque el invariante “no vender de más” no admite aplazamiento opaco. El error frecuente es meter `ReserveStock` en la misma cola que el correo “para que el checkout vuele”. El comprador ve 200 y almacén no apartó unidades. La corrección es de dominio: reserva síncrona en el adaptador, con timeout; si el legado no responde, no se llama a la pasarela. El correo, la comisión y `ScheduleShipment` sí pueden esperar a `OrderPaid`. Mezclar los dos caminos en un `await` dentro de `placeOrder` acopla SMTP al cobro; meter la reserva en el worker acopla el stock a una UI mentirosa.
+
+Si el cobro OK y luego `commitReservation` falla, la compensación es `RefundPayment`, no un `DELETE` del pedido. El estado `ReembolsoPendiente` es un hecho de negocio. Un email ya leído no se deshace.
+
+### OrderPaid v1.1 no renombra amount
+
+El versionado aditivo de la sección 2 se rompe el viernes con un rename. `amount` pasa a `grandTotal` y envíos v1 no encuentra el importe. La corrección: expand (publicar los dos campos) y contract cuando las métricas muestren que nadie lee `amount`. Añadir `promisedShipBy` opcional sí es compatible si el consumidor ignora unknown. Un `additionalProperties: false` en envíos convierte cada campo nuevo en DLQ el 11.11.
+
+El sobre también importa. `eventId` identifica esta emisión; `idempotencyKey` (`order_8891_paid`) identifica el hecho de negocio. El inbox documenta cuál usa como PK. Lo estable es no crear dos manifiestos del mismo pedido pagado. Meter `internalMargin` o el bin de almacén en el payload filtra el modelo de checkout al mundo.
+
+### Reintentar el cobro no es reintentar el correo
+
+Un 503 de SMTP: el outbox reintenta; el comprador ya vio 200. Un timeout de la pasarela: no sabes si el cargo existió. Reintentar el `POST` solo con la misma `idempotencyKey`; si el intento quedó `UNKNOWN`, se consulta, no se crea otro. El Circuit Breaker del Capítulo 1 envuelve ese conector: timeout 2 s, fail-fast, el thread pool de checkout no se come el incidente de la pasarela. Reintentar sin jitter sincroniza a todos los workers contra la pasarela recuperada y la vuelve a tumbar.
+
+La DLQ distingue veneno y transitorio. JSON sin `orderId`: no reinyectar ciego. 503 del transportista: retry con backoff; tras N intentos, DLQ y alerta. Vaciar la DLQ al topic sin inbox fabrica manifiestos duplicados. Tras el recorte de pagos (Capítulo 4), `payments.outbox` viaja con el servicio; el proyector de “mis pedidos” (Capítulo 7) consume el mismo hecho con su propio inbox.
+
 ## Resumen del capítulo
 
 1. Síncrono y asíncrono se eligen por **respuesta al usuario**, **acoplamiento temporal** e invariantes; no por catálogo de tecnología.
@@ -700,6 +759,29 @@ data:
 **Saga corta:** si el cobro OK y el `hold` caducó, compensación `RefundPayment` y liberar el asiento. El PDF no se emite. Un PDF ya descargado no se “undelete”: se invalida el código y se emite otro hecho `TicketRevoked`.
 
 **Mini-ADR:** *Contexto:* cresta de apertura; el PDF tarda 2–8 s. *Decisión:* hold + cobro síncronos; `TicketPaid` por outbox; PDF e acceso por inbox. *Alternativa descartada:* generar el PDF en `confirmSeat` (p95 del clic inaceptable). *Consecuencias:* el comprador ve “entrada en camino”; hay que operar lag del worker. *Estado:* aceptada.
+
+Los fallos del ticketing se operan con la misma tabla que el checkout: transitorio, veneno, degradación visible. El asiento no se “reintenta” creando otro hold con otra clave.
+
+| Fallo | Hold / cobro | Worker PDF | Mensaje al comprador |
+|-------|--------------|------------|----------------------|
+| Pasarela 503 | Breaker abre; no hay `TicketPaid` | Nada que consumir | Error controlado; puede reintentar con la misma `idempotencyKey` |
+| Hold caducó tras cobro | Compensación `RefundPayment`; asiento libre | No emitir PDF | “No pudimos completar”; reembolso en curso |
+| Renderer 503 | Ticket ya `Paid` | Inbox en `received`; retry con backoff | “Entrada en camino”; no se deshace el cobro |
+| `seatId` inexistente | No debería ocurrir si el hold fue síncrono | DLQ inmediata y alerta | Soporte; reintentar no crea el asiento |
+| `TicketPaid` duplicado | Sin segundo cargo | Inbox unique `event_id`; unique `ticket_id` | Un solo PDF y un solo correo |
+
+```sql
+-- Inbox del worker de PDF: misma disciplina que shipping.inbox
+INSERT INTO tickets.inbox (event_id, event_type, status)
+VALUES ('evt_t_991', 'TicketPaid', 'received')
+ON CONFLICT (event_id) DO NOTHING;
+INSERT INTO tickets.ticket_pdfs (ticket_id, storage_key)
+VALUES ('441', 'pdf/441')
+ON CONFLICT (ticket_id) DO NOTHING;
+-- ack al broker DESPUES del commit
+```
+
+Ack antes del commit pierde el PDF si el proceso muere: el broker cree que el worker terminó y el comprador no tiene entrada. Un `TicketRevoked` posterior invalida el código; no se borra el PDF ya descargado. Esa compensación es de negocio, igual que un reembolso no es un undo de `payment_attempts`.
 
 ### Ejemplo C — Anti-ejemplo: el agregado Order como evento y doble escritura a ojo
 

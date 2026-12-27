@@ -646,6 +646,62 @@ El mapa vive junto a las ADR (Capítulo 2). Cambia si aparece un store, si se ex
 
 Una caja “BD marketplace” sin dueños, Redis como cilindro de registro, el índice escribiendo en `listings`, un dump nocturno como único backup de `orders`, un JOIN de checkout al ERP, o un restore de pedidos sin `payment_attempts`. Si tu dibujo permite cualquiera de esas lecturas, corrígelo antes del laboratorio.
 
+## 9. Errores frecuentes en el marketplace
+
+El mapa de datos se invalida cuando un atajo de implementación pisa dueños, frescura o restore. El síntoma rara vez es “PostgreSQL caído”: es un precio distinto en la tarjeta y en el cobro, un pedido pagado que “Mis pedidos” no muestra, o un restore que deja el dinero a medias. Esta sección traduce esos incidentes a causa y corrección, con el marketplace B2C como escenario.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| Dos escritores en `listings` | El BFF muestra 39,90 EUR y checkout cobra 45,90 EUR | Catálogo y un importador CSV mutan la misma tabla | Un dueño de escritura; el importador publica un comando al catálogo |
+| Cobro desde Redis | Se vende un SKU oculto o a precio viejo durante el TTL | Checkout lee la caché de listados “porque es más rápida” | Redis es proyección con TTL 60 s; el cobro lee registro o reserva en el maestro |
+| `RENAME` de columna en un deploy | El BFF viejo rompe; el índice deja de indexar precio | Expand y contract ocurren en el mismo release | Expand nullable, lectura tolerante, backfill, contract en un release posterior |
+| Dump nocturno como único backup | Tras un fallo a las 18:00 se pierden los cobros del día | RPO implícito “hasta ayer”; no hay WAL ni ensayo | Backup continuo de la unidad dinero+pedido; RPO escrito y restore ensayado |
+| JOIN de checkout a `listings` | Un cambio de esquema de catálogo tumba el pago | El pedido no guarda snapshot de línea; acopla dos dueños | `listing_id` opaco más precio y título en `order_lines` |
+| Restore de `orders` sin pagos | Pedidos pagados sin `payment_attempts`, o al revés | La unidad de restore se dibujó como “la tabla de pedidos” | Restaurar juntos `orders`, líneas, attempts y outboxes del mismo corte |
+
+```mermaid
+flowchart TB
+  catalogo[Catalogo]
+  listings[(listings registro)]
+  redis[(Redis listados)]
+  checkout[Checkout]
+  orders[(orders y payments)]
+  importer[Importador CSV]
+  catalogo --> listings
+  listings --> redis
+  checkout --> orders
+  checkout -->|lee registro no Redis| listings
+  importer -.->|segundo escritor| listings
+```
+
+La flecha punteada es el segundo escritor que el mapa debe hacer visible. Checkout puede leer el precio efectivo por API o snapshot; no cobra desde Redis ni acepta un CSV que pise `listings`.
+
+> **Detén y diseña.** Elige `listings` o la unidad `orders` + `payment_attempts`. Escribe quién escribe, qué copia puede ir atrasada y qué se restaura junto. Si tu respuesta admite que soporte “arregle” un precio en SQL o que Redis sea la fuente del cobro, corrige el mapa antes de seguir.
+
+### Precio distinto en la tarjeta y en el cobro
+
+Un vendedor lanza una promo: el SKU `sku-2044` pasa de 45,90 EUR a 39,90 EUR a las 10:00. Catálogo actualiza `listings` y escribe el outbox. El proyector tarda 8 s en el índice; Redis conserva 45,90 EUR hasta el TTL o la invalidación. Una compradora ve 39,90 EUR en búsqueda, abre la ficha y paga. Si checkout lee Redis “para no pegarle al primario”, puede cobrar 45,90 EUR. Si un job de marketing reescribió el CSV a las 10:01 con el precio viejo, el dueño de `listings` ya no es único y ninguna caché puede razonar.
+
+El diseño separa tres relojes. El registro de catálogo cambia en la transacción del vendedor. Redis y el índice convergen con retraso declarado (ADR-012: TTL 60 s). El cobro usa el precio que checkout obtiene del dueño o un snapshot tomado al reservar, no la tarjeta cacheada. La UI puede mostrar “precio actualizado” si la ficha por id, leída del registro, discrepa del listado. PACELC: el listado elige latencia; el dinero elige consistencia.
+
+El laboratorio debe anotar esa asimetría. Un TTL de 24 h “para mejorar el hit ratio” convierte un incidente de minutos en un día de cobros discutidos. Subir el TTL es una ADR, no un *tuning* silencioso.
+
+### Pedido pagado que “Mis pedidos” no muestra
+
+Tras `placeOrder`, la compradora abre la cuenta. El BFF lee una réplica de `orders` con 2 s de lag. La pantalla dice “aún no hay pedidos” aunque el cobro ya salió. Soporte, mirando la misma réplica, abre un ticket de “pago fantasma”. El síntoma no es pérdida de datos: es consistencia de lectura mal asignada.
+
+La táctica de *read-your-writes* envía al primario las lecturas de la autora durante una ventana corta tras la escritura (por ejemplo 5 s), o usa el `orderId` que devolvió el POST para consultar el primario. El listado histórico de soporte puede seguir en réplica, con aviso de frescura. “Mis pedidos” alimentado por proyección (`OrderPaid`) acepta segundos de retraso **si** la pantalla de confirmación lee el pedido recién creado por id. Mezclar las dos lecturas sin política produce el ticket.
+
+El restore agrava el mismo error si solo se recupera `orders`. Un pedido `paid` sin `payment_attempts` impide conciliar con la pasarela. La unidad dinero+pedido vuelve al mismo corte; Redis, índice y `stock_snapshots` se reconstruyen después. El ERP no entra en esa unidad: el legado tiene su propio dueño y su propio RPO.
+
+### Migración de precio que tumba a tres lectores
+
+Producto pide `sale_price_cents` para no pisar el precio de lista. Un despliegue hace `RENAME price_cents TO list_price_cents` y añade la columna de promo. El BFF antiguo sigue pidiendo `price_cents`. El proyector de búsqueda falla el *upsert*. Checkout, que copiaba `price_cents` al snapshot de línea, guarda nulos. El incidente parece “tres bugs”; es una migración incompatible.
+
+Expand/contract deja convivir lectores. Primero se añade `sale_price_cents` nullable y, si hace falta, `list_price_cents` como copia. Los lectores nuevos usan `COALESCE(sale_price_cents, price_cents)`. El backfill corre por lotes. El evento `ListingPublished` publica el precio efectivo para índice y Redis. Cuando todos los lectores conocidos dejaron de usar el nombre viejo, un release posterior retira la columna. El *contract* prematuro es el error; el expand sin dueño de backfill también: la columna nueva queda a medias y el COALESCE miente.
+
+El mapa de datos nombra a esos lectores: BFF, proyector, checkout (snapshot) y cualquier informe de soporte. Una migración sin esa lista no está lista para el laboratorio.
+
 ## Resumen del capítulo
 
 1. Los datos son decisión arquitectónica: dueño, frescura, restore y reconstrucción; el ORM es un adaptador.
@@ -743,6 +799,33 @@ El dominio cambia; el mapa no. Un banco minorista tiene **cuentas**, **movimient
 **Restore:** RPO de minutos en ledger; ensayo que comprueba que la suma de movimientos cuadra con el saldo de una cuenta de prueba. La caché de saldo se invalida entera tras el restore.
 
 **Mini-ADR:** *Decisión:* caché de saldo en el canal con TTL 10 s; autorización de transferencia sin caché. *Alternativa:* leer siempre el core (p95 de home inaceptable en pico de nómina). *Consecuencias:* el cliente puede ver un saldo de hace 10 s; no puede gastar de más por esa caché.
+
+**Unidad de restore y frescura (extracto del banco):**
+
+| Store | Dueño | ¿Registro? | Frescura máxima | Se restaura con | Prohibido |
+|-------|-------|------------|-----------------|-----------------|-----------|
+| `accounts` | Core de cuentas | Sí | Primario | `ledger_entries` del mismo corte | `UPDATE` de saldo desde el canal |
+| `ledger_entries` | Core de movimientos | Sí | Primario | `accounts` | Borrar un apunte para “cuadrar” |
+| Caché de saldo | Canal digital | No | TTL 10 s | Se invalida tras restore | Autorizar una transferencia |
+| Scoring del día | Riesgos | Sí para la nota | Horas | Reejecutar batch si el origen está | Corregir el ledger |
+| Réplica de extractos | Core | No | Lag de segundos | No sustituye backup | Usarla como RPO |
+
+```yaml
+# restore-ensayo-ledger.yaml (laboratorio)
+unidad: dinero-cuenta
+stores: [accounts, ledger_entries]
+rpo: 5m
+rto: 1h
+pasos:
+  - restaurar corte T en entorno aislado
+  - elegir cuenta de prueba y sumar movimientos
+  - exigir que la suma coincida con el saldo
+  - invalidar cache de saldo entera
+  - no promover la replica a registro
+ensayo: mensual
+```
+
+El ensayo termina cuando la partida doble de una cuenta de prueba cuadra y la caché ya no muestra el saldo anterior al corte. Si el canal autorizara transferencias con el saldo cacheado, un restore o un TTL vencido podrían dejar gastar de más. La copia rápida informa; el registro decide.
 
 Los artefactos son los mismos: inventario, dueño, frescura, expand/contract, restore ensayado, ADR. Cambia el invariante (partida doble frente a “no vender de más”).
 

@@ -427,6 +427,59 @@ La versión breve de la sección 4 sigue valiendo como ejemplo de aula. El labor
 
 Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 4 decidirá si viven en un monolito modular; el 5, el orden cobro/stock; el 6, cómo se exponen.
 
+## 8. Errores frecuentes en el marketplace
+
+Las ADRs de este capítulo se gobiernan o se vuelven teatro. En el hilo B2C —ADR-010 de identidad, ADR-012 de caché, ADR-018 provisional de checkout— los fallos de registro se ven en el PR, no en el workshop. Esta sección nombra errores de decisión, no de implementación: el código puede “funcionar” y la ADR seguir mintiendo.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| Best practice sin fuerzas | ADR: “usaremos Kafka / microservicios / Redis porque es estándar” | Se copia un patrón de conferencia sin escenario | Contexto con 11.11, equipo de seis, inventario legacy; al menos dos alternativas del mismo nivel |
+| Comparar Redis con microservicios | El ATAM enfrenta “caché” contra “partir catálogo” | Estilo, decisión y táctica se mezclan (sección 1) | Tabla de opciones del mismo nivel: índice, réplica, Redis, y solo después el recorte |
+| Checkout lee la caché de listados | El cobro toma un precio de hasta 60 s | ADR-012 no se tradujo a puerto; alguien reutilizó `CatalogReadCache` | `CheckoutPricing.quote` lee PostgreSQL; fitness: checkout no importa el cliente de caché |
+| Fitness que no puede fallar | El gate de JWT está en `skip`; el TTL se sube a un día en un hotfix | Umbral sin dueño; CI sin mensaje de ADR | 100 % de rutas de cobro con JWT; TTL = 60 s o ADR nueva; hit ratio menor que 70 % reabre ADR-012 |
+| Preferencia tratada como restricción | “Tiene que ser TypeScript / un solo cloud” cierra el espacio | Gobierno confunde gusto con límite legal u operativo | Restricción: no PAN en casa, datos de pago en región; preferencia: lenguaje, se debate |
+| ADR-018 cerrada en silencio | El código reserva stock de un modo y el registro sigue “abierto” | Nadie sustituyó la ADR provisional | El Capítulo 5 sustituye ADR-018; el registro viejo no se borra |
+
+El diagrama muestra la deriva típica de ADR-012: el listado puede leer Redis; el cobro no. Si checkout toma el precio de la caché, la decisión aceptada ya no está en pie.
+
+```mermaid
+flowchart TB
+  listado[Listado de catalogo]
+  cacheListados[Redis listados]
+  pgCatalog[(PostgreSQL catalogo)]
+  checkoutQuote[CheckoutPricing quote]
+  pgOrders[(PostgreSQL pedidos)]
+  pasarela[Pasarela]
+  listado --> cacheListados
+  cacheListados -->|miss o Redis caido| pgCatalog
+  checkoutQuote --> pgCatalog
+  checkoutQuote --> pgOrders
+  checkoutQuote --> pasarela
+  checkoutQuote -.->|deriva: no debe leer| cacheListados
+```
+
+La flecha punteada es el error. ADR-012 acepta staleness en la tarjeta, no en el cobro. La fitness function de la sección 5 existe para que esa flecha no entre en `main` un viernes.
+
+> **Detén y diseña.** Abre ADR-012 (o la tuya de caché). Subraya la frase que prohíbe al checkout leer Redis. Busca en el repositorio un import de `CatalogReadCache` desde `checkout`. Si existe, la ADR está sustituida de hecho y el registro miente. Escribe la fitness function en una línea y el mensaje que CI debería mostrar: “ADR-012: checkout no lee la caché de listados”.
+
+### Redis no compite con “ser microservicios”
+
+En revisión aparece el debate “¿Redis o microservicio de catálogo?”. No son opciones del mismo nivel. Redis es una táctica de lectura para el escenario de p95 menor que 400 ms. Extraer catálogo es un recorte de despliegue (Capítulo 4) que exige dueño, datos y on-call. La tabla de la sección 3 compara índice, réplica, Redis y, en otra conversación, el servicio. Meter las cuatro filas en un solo veredicto produce el anti-ejemplo del laboratorio: “adopción de microservicios” sin escenario.
+
+ADR-012 ya eligió C. El gobierno pide mostrar la tabla, no solo el ganador. Si el hit ratio tras el 11.11 es menor que 70 %, se reabre esa ADR: perfil de claves, invalidación o escenario de carga. No se “arregla” subiendo el TTL a un día ni partiendo el monolito el mismo sprint.
+
+### JWT en checkout no es “el login funciona”
+
+ADR-010 exige IdP externo y JWT en la API. La deriva habitual no es el formulario de login: es una ruta interna de “reintentar cobro” o un BFF de soporte que acepta `X-User-Id` sin token. El síntoma en pentest es un `POST /checkout` alcanzable sin `Authorization`. La corrección es de gobierno: el 100 % de `placeOrder`, `charge` y consulta de pedido del comprador rechazan petición sin JWT válido. CI corre tres casos: sin token, token caducado, token de otro entorno. El catálogo anónimo **sí** puede listar con el IdP caído; esa degradación está en la ADR, no es un agujero.
+
+Soporte entra por impersonación con ticket. Si un operador lee el pedido de un comprador sin `ticketId` auditado, la ADR-010 falló aunque el JWT de compradores siga verde. Fitness de diseño y observabilidad no son lo mismo: el contador de 401 en producción no sustituye el test de que no existe handler de cobro fuera del middleware.
+
+### ADR-018 no se cierra con un comentario de PR
+
+El Capítulo 2 deja el stock **abierto** a propósito. Un error frecuente es implementar “cobramos y luego reservamos” y actualizar solo el README. El registro sigue diciendo provisional; el invariante “no vender de más” ya se decidió en código. Gobierno: o la ADR sigue abierta y el código no cierra el orden cobro/stock, o el Capítulo 5 sustituye ADR-018 y la versión vieja queda en el historial. Borrar el texto provisional impide explicar por qué se reservó antes de capturar.
+
+Otra deriva: tratar ADR-010, ADR-012 y ADR-018 como independientes. Si checkout lee Redis, ADR-012 y la integridad de cobro se contradicen. Si el BFF de soporte salta el JWT, ADR-010 y el escenario de seguridad del Capítulo 1 se contradicen. El laboratorio pide tres decisiones que no se pisen; esta sección pide lo mismo en producción.
+
 ## Resumen del capítulo
 
 1. Una decisión arquitectónica es cara de revertir porque mueve contratos, datos y operación, no solo código local.
@@ -514,6 +567,30 @@ El dominio cambia; el registro no. Un banco minorista atiende clientes en app y 
 **ADR-B3 — Canal y caché de saldo.** *Estado:* aceptada. *Contexto:* pico de nómina; home pide saldo muchas veces por minuto. *Decisión:* caché de saldo en el canal con TTL 10 s; la autorización de transferencia lee el core. *Alternativas:* leer siempre el core (descartada: p95 de home inaceptable el día 1); TTL de 5 minutos (descartada: el cliente ve un saldo que ya no puede gastar y llama a soporte). *Consecuencias:* home puede mostrar un saldo de hace 10 s; no puede gastar de más por esa caché. *Deuda:* “aceptamos 10 s de frescura en home hasta que el core publique un read model de saldo”. *Revisión:* p95 de home y tasa de “saldo no coincide” en soporte. *Fitness:* hit ratio de la caché de home mayor o igual que 60 % en el ensayo de nómina; ninguna ruta de transferencia lee esa caché.
 
 Las tres ADRs se sostienen entre sí: identidad no escribe el ledger; el ledger no cachea la autorización; el canal no se convierte en core. Eso es el mismo hilo que ADR-010, ADR-012 y el checkout sin Redis.
+
+El gobierno del banco cabe en la misma tabla de fitness que el marketplace. Sin umbral, ADR-B3 vuelve a ser “caché de saldo” y el día 1 de nómina se discute a ojo.
+
+| ADR | Función en cada PR | Ensayo fuera del PR | Reabre si |
+|-----|--------------------|---------------------|-----------|
+| ADR-B1 identidad | 100 % de `POST /transfers` exige token reforzado | Simulacro de phishing; abandono de login | Una ruta de cargo queda fuera del middleware |
+| ADR-B2 ledger | El canal no importa el cliente SQL de `ledger_entries` | Conciliación diaria app vs core | Cualquier `UPDATE` de saldo desde el canal |
+| ADR-B3 caché de home | Transferencia no lee la caché de home; TTL = 10 s | Hit ratio mayor o igual que 60 % en ensayo de nómina | p95 de home por encima de 300 ms o “saldo no coincide” en soporte |
+
+```yaml
+# Gate conceptual banca — el umbral vive junto a la ADR
+fitness:
+  - name: transferencia_con_token_reforzado
+    adr: ADR-B1
+    check: "rutas POST /transfers sin middleware == 0"
+  - name: canal_no_escribe_ledger
+    adr: ADR-B2
+    check: "canal no importa ledger_entries"
+  - name: home_ttl_diez_segundos
+    adr: ADR-B3
+    check: "ttl_home_s <= 10 y transferencia no lee cache_home"
+```
+
+Si el TTL de home pasa a 5 minutos “porque nómina saturó Redis”, ADR-B3 quedó sustituida de hecho: el cliente ve un saldo que ya no puede gastar. El mensaje de CI nombra la decisión, igual que en ADR-012.
 
 ### Ejemplo C — anti-ejemplo: “best practice microservicios”
 

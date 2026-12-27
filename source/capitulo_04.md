@@ -450,6 +450,55 @@ Antes de crear un repositorio, escribe cinco líneas (plantilla del Capítulo 1,
 
 Esa ADR es el artefacto que impide la moda. Revisa cada seis meses: si el monolito modular cumple los escenarios, **no hay etapa siguiente obligatoria**.
 
+## 9. Errores frecuentes en el marketplace
+
+El espectro de este capítulo se elige con escenario y con límite de dominio (Capítulo 3). En el hilo B2C los recortes prematuros copian el lodazal a la red: checkout sigue haciendo JOIN a `listings`, pagos comparte `orders`, y el inventario legacy se “microservicia” sin ser nuestro. Esta sección nombra errores de despliegue y de módulo, no de DDD: el mapa puede existir y el artefacto seguir acoplado.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| JOIN de checkout a `listings` | Un deploy de catálogo rompe el recibo | El módulo no tiene API interna; `listingId` dejó de ser opaco | `CatalogModuleApi.getPurchasable`; test que falle si checkout importa `catalog.tables` |
+| Extraer pagos con JOIN vivo | El servicio nuevo sigue leyendo `orders` | Se cortó el proceso antes de cortar el dato | Dual-run del cliente; un solo escritor de `payment_attempts`; checkout guarda `attemptId` opaco |
+| Inventario como sistema de registro | Un “servicio de stock” decrementa un entero local | Se ignora la restricción: el maestro es el legado | `inventoryAdapter` traduce SOAP; no se extrae como dueño de existencias |
+| Veinte repos, un backlog | El stand-up pregunta quién despliega primero | Conway: organigrama de comité, Git de microservicios | Dueño por contexto; reagrupar al modular si el límite de datos no existe |
+| RPC interno “para extraer luego” | gRPC entre `catalog` y `checkout` en el mismo host | Se paga red sin ganar límite | Puerto in-process; HTTP solo cuando el recorte esté decidido |
+| Servicio de repositorios SQL | Todos los módulos llaman a `sql-repository-service` | Partición por capa técnica | SQL dentro del módulo dueño; APIs de negocio, no `SELECT` remoto |
+
+El diagrama muestra el error de recorte: pagos ya es proceso, pero checkout todavía lee `payment_attempts`. Eso no es un servicio; es un JOIN con latencia.
+
+```mermaid
+flowchart LR
+  checkoutMod[Modulo checkout]
+  paymentsSvc[Servicio pagos]
+  dbPay[(BD pagos)]
+  dbOrders[(schema orders)]
+  checkoutMod -->|chargeOrder| paymentsSvc
+  paymentsSvc --> dbPay
+  checkoutMod -.->|JOIN ilegal| dbPay
+  checkoutMod --> dbOrders
+```
+
+La flecha punteada es el fallo. Mientras viva, el dual-run miente: el cliente “nuevo” sigue necesitando la base de pagos para pintar “pagado”. La corrección es proyectar el estado de cobro en checkout o preguntar por el puerto, nunca un `SELECT` cruzado.
+
+> **Detén y diseña.** En el mapa de módulos del laboratorio, elige un JOIN que hoy cruza `checkout` y `catalog` o `payments`. Escribe la operación de API interna que lo sustituye y el test de CI que rechazaría el PR. Si no puedes nombrar qué **no** debe importar `checkout`, todavía no hay módulo: hay carpetas. No propongas extraer un servicio hasta que ese test exista.
+
+### Cortar el JOIN antes de cortar el proceso
+
+El procedimiento de la sección 7 es explícito: publicar `chargeOrder` v1, sustituir lecturas cruzadas, dual-run del **cliente**, un solo dueño de escritura, cortar el camino viejo. El error frecuente es desplegar `payments-svc` el lunes y dejar el JOIN “una semana”. En datos, temporal suele significar permanente. El síntoma: el servicio de pagos no puede migrar `payment_attempts` porque checkout pinta el recibo con un `SELECT`. La corrección cabe en el monolito modular: checkout guarda `attemptId` y un estado de cobro proyectado; el test de arquitectura falla si importa `payments.tables`.
+
+Doble escritura de dinero no es dual-run. Dual-run compara `PaymentResult` en sombra. La captura de producción tiene un solo escritor en cada instante: o el módulo o el servicio. Dos `chargeOrder` aceptados es un incidente, no una técnica de migración.
+
+### El legado no se extrae como catálogo
+
+`inventoryAdapter` escribe como mucho `stock_snapshots`. El maestro sigue en el SOAP. Un error de moda es crear `inventory-service` el día uno para “tener microservicios de stock”. Ese proceso finge una propiedad de datos que no tenemos y, peor, invita a checkout a tratar el snapshot como reserva. La corrección: el adaptador sigue siendo ACL; `commitReservation` habla con el legado; el snapshot sirve a la ficha, no a confirmar una venta en rebajas. Modernizar el maestro es el Capítulo 14.
+
+Catálogo tampoco se extrae solo porque el 11.11 duele. El escenario de p95 menor que 400 ms se ataca primero con ADR-012 y esquema propio. Extraer catálogo exige escala o equipo distintos **y** un límite modular que ya se cumpla. Si aún hay `items` universal, el recorte copia el lodazal.
+
+### Un artefacto puede ser la decisión correcta
+
+La mini-ADR de la sección 8 admite no extraer nada. El error simétrico al de los veinte repos es tratar el monolito modular como etapa incompleta. Si `catalog`, `checkout` y `payments` tienen API interna, escrituras exclusivas y CODEOWNERS, y el equipo es de seis, partir procesos compra on-call y sagas sin comprar autonomía. Conway avisa: si el stand-up sigue siendo uno, los servicios se comportarán como un comité.
+
+Cuando sí extraigas, el orden defendible sigue siendo notificaciones (ensayo), pagos (PCI, timeout de pasarela), envíos (otro equipo). Checkout permanece en el corazón hasta que el lenguaje de pedido se estabilice. Cada recorte lleva mini-ADR con alternativa descartada: “seguir con módulo” es una alternativa real, no un insulto.
+
 ## Resumen del capítulo
 
 1. Monolito, monolito modular y microservicios son un **espectro de independencia** (despliegue, fallo, escala, equipo), no un ranking de modernidad.
@@ -550,7 +599,35 @@ El dominio cambia; el mapa de módulos no. Una billetera digital permite **carga
 
 El flujo cabe en una frase: la app llama a `wallet-api`; un pago consulta nivel KYC, asienta en el ledger y deja el aviso en el outbox; el adaptador KYC habla con el proveedor; payments habla con el procesador. Nadie más escribe el saldo.
 
-Los artefactos coinciden con el ejemplo A: módulos, escrituras exclusivas, APIs internas, una regla de CI, cero o un recorte, mini-ADR. Cambia el invariante (partida doble frente a “no vender de más”).
+La tabla de dueños evita el `users.balance` que tres módulos actualizan. Es el mismo diente que `checkout` escribe `orders` y `payments` escribe `payment_attempts`.
+
+| Módulo | Escribe en exclusiva | Lee por API | JOIN prohibido |
+|--------|----------------------|-------------|----------------|
+| `ledger` | `ledger_entries` | — | `kyc` no hace `UPDATE` de saldo |
+| `kyc` | `kyc_cases` | `LedgerApi` solo si hace falta un límite | No lee `payment_attempts` |
+| `payments` | `payment_attempts` | `KycApi.currentLevel` | No asienta en el ledger |
+| `notifications` | `outbox_messages` | Hecho `TransferPosted` | No importa `ledger.tables` |
+| `kycAdapter` | resultado traducido | Proveedor KYC externo | No guarda el PDF como si fuera el ledger |
+
+```yaml
+# Mapa conceptual wallet-api — un artefacto, escrituras exclusivas
+modules:
+  ledger:
+    writes: [ledger_entries]
+    api: [postTransfer, currentBalance]
+  payments:
+    writes: [payment_attempts]
+    api: [chargeTopUp]
+  kyc:
+    writes: [kyc_cases]
+    api: [currentLevel]
+forbidden:
+  - notifications importa ledger.tables
+  - kyc UPDATE saldo
+recorte_seis_meses: notifications o payments; nunca el ledger el trimestre uno
+```
+
+Los artefactos coinciden con el ejemplo A: módulos, escrituras exclusivas, APIs internas, una regla de CI, cero o un recorte, mini-ADR. Cambia el invariante (partida doble frente a “no vender de más”). Si `payments` se extrae más adelante, el dual-run compara el resultado del intento; el ledger no se parte “para acompañar”.
 
 ### Ejemplo C — anti-ejemplo: extraer el “servicio de repositorios SQL”
 

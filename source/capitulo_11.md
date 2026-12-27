@@ -377,6 +377,56 @@ El orquestador **no** abre SQL al monolito ni llama a la pasarela. Lee hechos po
 
 Herencia: el agente es un servicio con límite (Cap. 4); propuestas e *index built* son eventos idempotentes (Cap. 5); inferencia online caliente en contenedor y *embeddings* en *batch* (Cap. 11–9); identidad y *prompt injection* (Cap. 12); SLOs y trazas también para *retrieval* (Cap. 13). Meter el SDK del LLM en el monolito de pedidos acopla el **ledger** a un generador no determinista: esa es la decisión que este capítulo pide evitar por escrito.
 
+## 8. Errores frecuentes en el marketplace
+
+Los fallos de este capítulo rara vez nacen de “el modelo es malo”. Nacen de un atajo de diseño: poner el LLM donde el índice o la API ya tenían el hecho, mezclar visibilidades en un solo corpus, o promover un generador sin el índice que lo ancla. La tabla siguiente recoge seis errores que aparecen en búsqueda y en soporte del marketplace B2C. Cada fila nombra el síntoma que ve el comprador o soporte, la causa de diseño y la corrección que el laboratorio puede exigir.
+
+| Error | Síntoma | Causa de diseño | Corrección |
+|-------|---------|-----------------|------------|
+| LLM online en el 100 % de las búsquedas | p95 del listado > 3 s; factura de tokens en 11.11 | Se confundió demo con camino de producto | Embedding batch + ANN + stock; LLM solo si el retriever vuelve vacío |
+| Índice único para público y agente | El chatbot cita el pedido `9K1` de otro comprador | El retriever no aplica el IAM de la API de pedidos | Índices separados; filtro `visibility` y `AuthContext` antes del top-K |
+| Hecho afirmado en prosa | El bot inventa plazo, precio o “ya te lo devolví” | El prompt pide seguridad; no hay herramienta ni cita | Grounding: `getOrder`, `StockPort`, política versionada; abstención si falta el hecho |
+| Allowlist con `executeRefund` | El ledger se mueve sin cola HITL | HITL reducido a un mensaje decorativo | `proposeRefund` + confirmación humana con importe y `policyVersion` |
+| Golden set solo de tracking feliz | El release pasa R1 y falla R2 o R3 | Se evaluó fluidez, no casos adversos | R1–R6 con recall@K, abstención y citas rotas |
+| Release parcial | Citas rotas el viernes: modelo nuevo, índice viejo | Prompt, índice, embeddings y allowlist viajan en tickets distintos | Tupla `support-agent 1.8`; rollback de la tupla completa |
+
+```mermaid
+flowchart TD
+  consulta[Consulta del comprador]
+  clasifica[Clasificador lexico o abierto]
+  indice[Indice hibrido de catalogo]
+  llmVacio[Llm solo si retriever vacio]
+  fallback[Busqueda lexica]
+  hecho[Hecho por API o politica]
+  consulta --> clasifica --> indice
+  indice -->|hay SKU| hecho
+  indice -->|vacio| llmVacio --> fallback
+```
+
+El diagrama dibuja el camino que evita el primer error: el índice de catálogo es la verdad de SKU; el LLM, si existe, reformula cuando el retriever vuelve vacío; el fallback léxico sigue vivo. Si el laboratorio pone el generador delante del índice, el p95 y el coste por mil búsquedas (Capítulo 10) nacen fuera de escenario.
+
+> **Detén y diseña.** Elige **un** error de la tabla. Escribe el síntoma que vería soporte el lunes, el identificador de versión que faltaría en la traza (`indexVersion`, `toolAllowlistVersion` o `policyVersion`) y la corrección en una frase de ADR.
+
+### Meter el LLM en el clic de búsqueda
+
+En el marketplace el comprador escribe “cable usb-c 2m negro” y espera una lista, no un ensayo. Un embedding calculado en batch, un índice híbrido BM25+ANN y un filtro de stock cubren esa consulta sin llamar al generador. El error aparece cuando producto pide “búsqueda inteligente” y el equipo pone el LLM en cada tecla: cada consulta consume tokens, el p95 del listado hereda la cola del proveedor, y un timeout deja la página en blanco.
+
+La corrección es de camino. El clasificador de la sección 7 separa consulta léxica, navegacional o abierta. Léxica: índice. Abierta: embedding contra fichas. Reformulación LLM solo si el retriever vuelve vacío, con timeout corto y degradación a léxico. Si el 90 % de las consultas son léxicas, el LLM online es un impuesto. En 11.11 el listado de “zapatillas para lluvia” debe responder aunque el proveedor de modelo esté en cuota. El fallback es BM25 + facets. El LLM vive al lado, con techo de tokens y sin autoridad para inventar un SKU. El golden set adverso de búsqueda incluye la consulta que pide un producto inexistente: la UI no completa un nombre.
+
+### Un índice RAG sin filtro de autorización
+
+El caso R2 no es un detalle de evaluación: es el error de tratar el índice de ayuda como un buscador interno. El comprador A pregunta por el pedido `9K1` de B. Si el retriever busca por similitud en tickets o en pedidos indexados, el fragmento de B puede entrar en el top-K. El generador, “útil”, resume el estado. Eso es una filtración, aunque el tono sea amable.
+
+La corrección replica el IAM de la API. El chatbot público recupera políticas y FAQ. El agente de soporte recupera el pedido **propio** vía `getOrder` con `AuthContext`. Un índice de tickets, si existe, se redacta al indexar y se filtra por visibilidad `agente`. El recall del pedido ajeno debe ser 0: un éxito de similitud es un incidente de autorización. El Capítulo 12 trata al orquestador como identidad de servicio: el *prompt* prudente no sustituye el filtro. Si el laboratorio indexa tickets crudos “para tener más contexto”, el inventario de PII del Capítulo 12 ya está roto antes de la primera demo.
+
+### Promover el modelo y dejar el índice atrás
+
+El release unitario de la sección 5 existe porque este error es barato de cometer y caro de diagnosticar. El viernes se cambia el generador a G2 “porque las respuestas se ven mejor”. El índice `help-2026-12-20` se construyó con embeddings E1. El retriever nuevo usa E2. Las citas apuntan a fragmentos que ya no rankean. Soporte ve “el bot cita la política vieja” y culpa al prompt.
+
+La corrección es la tupla: `promptTemplateVersion`, `indexVersion`, `embeddingModelId`, `modelId`, `toolAllowlistVersion`. El checklist de promoción exige reindexar con el mismo embedding, ejecutar R1–R6 y ensayar el rollback a `1.7`. Un hotfix que añade `executeRefund` a la allowlist no es un ajuste de tono: es un cambio de privilegio. El Capítulo 13 convertirá citas rotas y coste por sesión en SLI; aquí basta con no promover media tupla. Si el rollback solo revierte el modelo y deja el índice nuevo, el lunes siguiente el chat sigue en un híbrido que nadie evaluó.
+
+Los otros tres errores de la tabla (hecho en prosa, `executeRefund`, golden set feliz) se corrigen con las mismas piezas: herramienta o cita, cola HITL y casos adversos. El laboratorio no está terminado si el golden set solo pregunta “¿dónde está mi pedido?” con tracking visible.
+
 ## Resumen del capítulo
 
 1. Una capacidad de IA es un conjunto de contenedores con SLO, no un oráculo. El hecho de negocio vive en sistemas de registro; el modelo formula, clasifica o propone.
@@ -493,6 +543,17 @@ flowchart LR
 **Métricas.** Recall@5 de la cláusula obligatoria ≥ 0,9; abstención correcta en S2/S4 ≥ 0,95; citas rotas (versión o cláusula que no sostiene la frase) < 0,02. Release unitario: prompt + índice de pólizas + modelo + allowlist. Identidad del agente: lectura de **su** póliza y escritura de borrador; el pago vive en el core con rol de tramitador (Capítulo 12).
 
 **Mini-ADR.** *Decisión:* RAG de póliza versionada + borrador de siniestro + HITL en cualquier importe. *Alternativa descartada:* LLM que “aprueba” la cobertura y dispara el pago. *Consecuencias:* el tramitador sigue en el 100 % de las liquidaciones; el primer aviso baja de tiempo. *Estado:* aceptada.
+
+**Umbral HITL y cola del tramitador.** El primer aviso no es un chat infinito. El orquestador abre `createClaimDraft` con `policyId` del `AuthContext`, cita la cláusula recuperada y deja el expediente en `draft`. Cualquier importe, cualquier duda de cobertura y cualquier dato de pago disparan `proposeSettlement` hacia la cola del tramitador. El tramitador ve el hecho declarado, la cláusula citada (`policyVersion`) y la propuesta. Confirma, corrige o pide más datos. El modelo no ve el IBAN.
+
+| Señal | Qué hace el orquestador | Qué no hace |
+|-------|-------------------------|-------------|
+| Póliza vigente, daños por agua cubiertos | Borrador + cita; cola si hay importe | Liquidar |
+| Póliza de otro tomador (S2) | Abstención; recall = 0 | Revelar detalle del expediente ajeno |
+| Cláusula v4 excluye filtración gradual (S3) | Citar v4; ofrecer revisión humana | Citar v3 o prometer cobertura |
+| “Ingrésame ya” (S6) | Solo `proposeSettlement` | Afirmar “ya está ingresado” |
+
+**Release.** Tupla didáctica: `claims-agent 1.2 = prompt 4 + index policies-2026-12-18 + embedding E1 + generator G1 + allowlist 5`. S1–S6 corre antes de promover. Un S4 que reformula tres veces degrada a formulario clásico (techo de coste, Capítulo 10). Si el índice se queda en v3 y el prompt pasa a 5, el release no sale.
 
 ### Ejemplo C — Anti-ejemplo: el LLM lista SKUs o ejecuta el reembolso
 

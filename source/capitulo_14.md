@@ -371,6 +371,53 @@ El registro y el roadmap no son un Gantt interno. Antes de pedir capacidad, el m
 
 Una diapositiva que mezcla “agilidad” con “PodDisruptionBudget” no convence a nadie. El laboratorio de este capítulo entrega el plan; el del 12 lo empaqueta con C4, ADRs y SLO. Si no puedes narrar el incremento 1 en diez líneas por audiencia, el roadmap aún es una lista de tickets.
 
+## 8. Errores frecuentes en el marketplace
+
+La modernización del inventario se atasca menos por falta de Kubernetes que por un corte mal nombrado: reescribir el ERP en seis meses, extraer checkout “porque ya hay facade”, o dejar el strangler eterno con el flag en `on`. Esta sección recoge seis errores del hilo B2C. Cada fila nombra el síntoma, la causa y la corrección. El anti-ejemplo C (Gantt de big-bang) es el retrato del primero.
+
+| Error | Síntoma | Causa de diseño | Corrección |
+|-------|---------|-----------------|------------|
+| Big-bang del ERP | El día D la tienda no vende; el rollback es el backup de la víspera | Se concentró datos, conocimiento y corte en un instante | Incrementos reversibles; facade, piloto, sombra, retiro |
+| Replatform como modernización | El SOAP sigue en el hilo del checkout; ahora corre en un pod | Se pagó plataforma, no el modelo ni el contrato | Incremento 0 de visibilidad; lecturas propias después |
+| Sombra al 100 % el primer día | El ERP se satura; el checkout p95 se dispara | No se midió el techo del legado; la sombra duplica QPS | Piloto 5 %; techo SOAP medido antes (Capítulo 10) |
+| Dual-run sin umbral | “Los JSON no son idénticos”; nadie sabe si cortar | Comparación sin contrato de negocio | Divergencia de cantidad y agotado; < 0,5 % durante 14 días |
+| Flag eterno y strangler sin fecha | Tres años de proxy; el legado sigue maestro y opaco | El retiro no formaba parte del incremento | Checklist de retiro: cero tráfico SOAP en lecturas cortadas, flag borrado |
+| Extraer checkout “por simetría” | Más servicios, mismo acoplamiento al stock | Se reabrió el Capítulo 4 sin dolor de equipo | Un equipo; el dolor es la dependencia; no microservicio de cobro |
+
+```mermaid
+flowchart LR
+  instr[Instrumentar facade]
+  piloto[Piloto cinco por ciento]
+  sombra[Sombra catorce dias]
+  live[Live del piloto]
+  retiro[Retiro SOAP en lecturas]
+  instr --> piloto --> sombra --> live --> retiro
+```
+
+El diagrama es el antídoto del big-bang: cada caja tiene criterio de salida. “Hacer el facade” no vale. “p95 de getAvailability < 200 ms en SKU piloto y divergencia < 0,5 % durante 14 días” sí. Las reservas siguen en el ERP hasta que las lecturas sean aburridas.
+
+> **Detén y diseña.** Elige **un** error de la tabla. Escribe el interés que ya pagas (incidente, freeze, p95), el incremento que lo paga y qué **no** harás a cambio (reescritura, microservicio de checkout, sombra al 100 %).
+
+### Confundir “pasar a contenedor” con pagar la deuda
+
+El inventario SOAP en una VM sin parches es deuda de infraestructura. Meter el mismo conector en un Deployment con probes (Capítulo 8) puede ser un incremento 0 útil: se ve, se parchea, se reinicia. El síntoma de error aparece cuando el plan se detiene ahí y el informe dice “inventario modernizado”. El checkout sigue consultando stock en el hilo síncrono. El p95 sigue arrastrando al legado. El bus factor sigue en 1.
+
+La corrección separa las R. Rehost y replatform pagan runtime. No pagan SKU con tres identificadores, ni la lectura síncrona, ni el usuario SOAP compartido. El registro de deuda de la sección 2 obliga a nombrar tipo e interés. Si el ítem es “lectura SOAP en checkout”, el pago es facade + piloto, no un manifiesto YAML. El Capítulo 12 sigue exigiendo rotar el secreto del conector mientras el legado viva: “ya casi no lo usamos” no es un estado de seguridad.
+
+### Encender la sombra sin medir el techo
+
+La sombra duplica lecturas. Si el SOAP aguanta 80 lecturas/s y el checkout pide 50, el 5 % cabe y el 100 % no. El síntoma es un martes de campaña: timeouts de stock, Circuit Breaker abierto, pedidos que no se pueden prometer. El equipo culpa al ERP. El diseño no midió capacidad antes de comparar.
+
+La corrección está en el incremento de dual-run. Techo medido. Piloto de un vendedor o de una categoría con mapeo limpio. Sombra 14 días. El legado sigue siendo la respuesta oficial. Rollback: flag a legado en un minuto, sin redeploy. Si la divergencia supera el 2 % o el SLO de checkout se quema, la guardia actúa; no se espera al lunes. Un SKU con divergencia persistente sale del piloto y entra en el registro de deuda de datos.
+
+### Dejar el proxy vivo y el flag en `on`
+
+El strangler eterno es el riesgo incremental más común. El facade funciona, el piloto se olvidó, el flag `stock_new_read_path` nadie lo borra, y el C4 sigue mostrando un solo camino. Operaciones pagina por divergencias que ya nadie mira. Negocio oye “estamos modernizando” y el SOAP sigue en cada ficha.
+
+La corrección es fecha de retiro en el registro y checklist de la sección 5: cero tráfico de `getAvailability` al SOAP en los SKU cortados, verificado 14 días; flag eliminado; cuenta de lectura reducida; ADR a estado *sustituida*; SLO de frescura del read model en lugar de “el SOAP responde”. Hasta entonces el legado se parchea. El Capítulo 15 empaqueta el relato dual: negocio oye menos timeouts; operaciones oye flag off y mismo `traceId`. Un laboratorio que termina en “seguir en paralelo” no ha modernizado: ha duplicado superficie.
+
+Los otros errores de la tabla —big-bang, dual-run sin umbral, extraer checkout por simetría— se cierran con la misma disciplina: incremento reversible, número de divergencia, y Capítulo 4 para no inventar un servicio por cada caja nueva. El plan no está listo si el último hito es “go-live” y el rollback es restaurar el backup de la víspera.
+
 ## Resumen del capítulo
 
 1. La deuda es **interés que ya pagas**; la metáfora sirve con tipos, evidencia y plan de pago, no como insulto.
@@ -457,6 +504,17 @@ El dominio cambia; el método no. Un banco minorista origina **créditos al cons
 **Riesgo propio de banca.** Una divergencia de estado no es solo UX: puede mostrar “aprobada” y disparar un desembolso. Por eso el live del piloto **no** autoriza escrituras. El dual-run de lecturas no se usa como oráculo de pago. El core sigue siendo maestro de saldo (Capítulo 7).
 
 Los artefactos son los del ejemplo A: C4, evaluación, tres deudas, ADR, incrementos, runbook de sombra. Cambia el invariante (no desembolsar de más frente a no vender de más). El techo del ERP de créditos se mide antes de la sombra: si el conector aguanta 40 consultas/s y la app pide 25, el 5 % cabe; el 100 % no. Un postmortem de divergencia de estado se ancla al SLI de “oferta coherente”, no a la CPU del canal.
+
+**Diccionario de identificadores en el ACL.** El expediente tiene tres claves: solicitud digital, número de ERP y contrato del core. El dual-run no compara “el mismo caso” si el read model indexa una y el ERP responde por otra. El ACL traduce en la lectura y persiste el mapa. Una divergencia con identificadores cruzados es deuda de datos: el caso sale del piloto hasta limpiar el mapa.
+
+| Comparación | Cuenta como divergencia |
+|-------------|-------------------------|
+| `aprobada` en ERP y `en_estudio` en el read model | Sí: estado de negocio distinto |
+| Importe aprobado 8000,00 vs 8000,01 | Sí: céntimo de negocio |
+| Timestamp o código interno distinto | No |
+| Frescura del read model > 60 s | Sí: fuera de contrato |
+
+Originación clasifica divergencia 0,5–2 %. Guardia pasa el flag a ERP si supera el 2 % o si el SLO de la app se quema. El live del piloto no autoriza desembolso: el core sigue maestro de saldo. Rollback: flag a ERP. El legado sale solo de las lecturas del producto piloto. Sombra al 100 % el primer día, o usar el read model como oráculo de pago, no forman parte de este incremento.
 
 ### Ejemplo C — Anti-ejemplo: reescritura big-bang en 6 meses
 

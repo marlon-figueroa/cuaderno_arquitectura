@@ -529,6 +529,62 @@ El Capítulo 11 pondrá modelos en búsqueda y soporte, con presupuesto de **tok
 
 Al terminar este capítulo el marketplace tiene caminos con forma de tráfico, presupuestos de milisegundos, réplicas con mínimo y máximo, caché con frescura, coste por pedido y por búsqueda, y un plan 11.11. El Capítulo 11 añadirá agentes y tokens. El Capítulo 13 convertirá las medidas en SLO. La capacidad y la factura quedan diseñadas aquí.
 
+## 9. Errores frecuentes en el marketplace
+
+La capacidad se pierde en atajos que “mejoran” un número y rompen el escenario: cachear el cobro, subir réplicas sin mirar la pasarela, o ensayar con un mock de 20 ms. El síntoma el 11.11 es un p95 de checkout fuera de presupuesto, una factura 4× o un catálogo que tumba el origen. Esta sección traduce esos fallos a causa y corrección, con medidas del marketplace B2C.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| Cachear `POST /checkout` | Un comprador ve el pago de otro o un cobro viejo | Redis o CDN delante de una mutación de dinero | No cachear checkout; `Idempotency-Key` y lectura al registro |
+| HPA sin máximo | El *scraper* escala búsqueda a 40 pods; la factura se dispara | Elasticidad sin techo ni 429 | Máximo de réplicas, cuota y ensayo enemigo |
+| *Load test* con pasarela a 20 ms | El ensayo “pasa” y producción da p95 1 100 ms | El *stub* no reproduce el tramo dueño (400 ms contractuales) | Dependencia real o *stub* con latencia de producción |
+| Degradar el cobro | En pico se marca pagado sin reserva o se salta el stock | La escalera recorta invariantes para “ir más rápido” | Degradar catálogo; checkout conserva reserva y confirmación |
+| Dimensionar con el martes medio | El 11.11 no cabe; el HPA llega tarde | Un solo escenario normal; sin precalentado | Cuatro cargas; mínimos de campaña subidos en T−1 |
+| Logs *debug* por SKU | Observabilidad supera al cómputo; p95 sube por I/O | Cada ítem del listado escribe una línea | Muestreo, retención corta en pico, sin `userId` como etiqueta |
+
+```mermaid
+flowchart TB
+  scraper[Scraper catalogo]
+  searchHpa[HPA busqueda]
+  origen[Origen indice]
+  checkoutSvc[Checkout]
+  pasarela[Pasarela]
+  cdn[CDN ficha]
+  scraper --> searchHpa --> origen
+  checkoutSvc --> pasarela
+  cdn --> origen
+  searchHpa -.->|sin maximo| origen
+  checkoutSvc -.->|cache de cobro| cdn
+```
+
+Las flechas punteadas son los atajos ilegales: un HPA sin techo empuja el origen, y cachear el cobro en el borde sirve mutaciones como si fueran fichas. El camino sólido separa CDN de lectura, checkout caliente y pasarela con timeout escrito.
+
+> **Detén y diseña.** Toma el p95 de checkout (800 ms) y el de búsqueda (400 ms). Escribe un techo de origen que el HPA no puede saltarse y un dato que no entra en caché. Si tu plan responde al *scraper* solo con “más pods”, o si el *load test* usa una pasarela instantánea, corrige el presupuesto antes del laboratorio.
+
+### El ensayo que miente porque la pasarela es un mock feliz
+
+*Staging* ejecuta 110 pagos/s durante 40 min. El *stub* de la pasarela responde en 20 ms. Checkout mide p95 310 ms y el informe declara capacidad. El 11.11 la pasarela real publica p95 400 ms y, en degradado, 800 ms. El span de pago se come el presupuesto; el p95 de producción llega a 1 100 ms. Subir de 7 a 50 réplicas deja el percentil casi igual: el tramo dueño no era CPU de checkout.
+
+El *load test* útil copia la mezcla (búsqueda, ficha, carrito, pago) y la latencia de cada dependiente. Si no hay pasarela de ensayo, el *stub* inyecta 400 ms de p95 y una cola. Si checkout supera 800 ms, el ensayo no se aprueba sin ADR. Cuando el span de pasarela ya es 620 ms, el diseño cambia (timeout, cobro asíncrono, cupo) antes de comprar nodos.
+
+Little sigue aplicando. Una pasarela lenta ocupa concurrencia. El HPA por CPU no ve esa cola si los hilos esperan I/O. La métrica de checkout mira concurrencia y RPS. Si el presupuesto interno de checkout es 400 ms y la pasarela se lleva 400 ms, no queda holgura para un mock optimista.
+
+### Caché de cobro y ficha servida como si fuera pago
+
+Producto pide “acelerar el checkout” y alguien propone Redis con clave `checkout:{userId}` y TTL 30 s. El primer POST guarda la respuesta. Un reintento, un doble clic o un cambio de carrito puede devolver un `orderId` viejo. En el peor caso, una clave mal construida sirve el pago de otra sesión. El CDN, útil en `GET /ficha/{sku}`, no entiende `Idempotency-Key` ni el estado de la reserva.
+
+La ficha sí admite TTL. El precio promocional puede ir 15 s atrasado si el cobro relee el registro. El stock numérico puede degradarse a “disponible / no disponible” en nivel 2 de la escalera. El resultado de pagar no entra en esa lista. El [Capítulo 7](capitulo_07.md) ya separó proyección y registro; aquí la misma regla se mide en milisegundos y en incidentes de dinero.
+
+Invalidar por clave importa en catálogo. Un cambio de precio borra `listing:{id}` y deja que el siguiente GET reconstruya. Un *flush* global de Redis en pico tira el *hit ratio* y empuja el origen justo cuando el 11.11 necesita la caché. El plan de capacidad escribe TTL, invalidación y qué lecturas van al primario.
+
+### El scraper que factura el clúster
+
+A las 11:11 un agregador lanza 4 000 búsquedas/s. El HPA de búsqueda no tiene máximo. El clúster escala de 10 a 40 pods. El índice y PostgreSQL de lectura llegan a 85 % de saturación. El p95 de búsqueda sube; checkout, si comparte pool o nodo, se mueve más de 50 ms. La factura de 48 h pasa de 1 890 EUR a más de 4 000 EUR. El *war room* habla de “ataque”; el plan de capacidad no había ensayado la carga enemiga.
+
+Tres controles cierran el hueco. Cuota y 429 en el gateway para anónimo agresivo. HPA con máximo alineado al techo del índice. Ensayo aparte a 2× de *scraper* con ese máximo. El checkout no comparte el pool del *scraper*. La escalera de degradación puede pasar listados a *stale* y apagar *facets* antes de tocar el cobro. Producto firma esa escalera en T−7, no en el chat del pico.
+
+El precalentado cubre el otro extremo: el HPA reacciona tarde a una cresta anunciada. T−1 sube mínimos de checkout y búsqueda. T+1 los baja. Copiar el mínimo del pico todo febrero es idle: paga réplicas que no compran p95. El coste unitario por pedido pagado hace visible esa fuga, junto con *egress* de imágenes sin CDN y logs *debug* de cada SKU.
+
 ## Resumen del capítulo
 
 1. El rendimiento es un **atributo de calidad medible**. Un escenario del Capítulo 1 (fuente, estímulo, artefacto, respuesta, medida) sustituye el mandato de “hacerlo rápido”.
@@ -621,6 +677,42 @@ Entrega sugerida: tablas de escenarios, presupuesto y HPA; un Mermaid del checko
 **Plan.** *Load test* de 3 min a 2 500/s en la cola y 150/s en pago. La ficha sigue; la cola informa posición; el cobro no se salta. *Freeze* 72 h antes.
 
 **Mini-ADR.** *Contexto*: cresta, reventa, pasarela a 150 cobros/s. *Decisión*: cola virtual; pago al turno; ficha en CDN. *Alternativa descartada*: 50 réplicas de checkout síncrono al segundo 0. *Consecuencias*: espera visible; invariante de aforo; p95 de cola < 200 ms. *Estado*: aceptada.
+
+**Presupuesto y techos de la apertura (extracto):**
+
+| Tramo | p95 techo | Notas |
+|-------|-----------|-------|
+| GET ficha del evento | 80 ms | CDN; *cache key* sin `userId` |
+| POST entrar a la cola | 200 ms | Solo encolar; no reserva asiento |
+| Espera en cola virtual | visible | Posición y ETA; no es p95 de pago |
+| Reserva + pago al turno | 800 ms | Pasarela 400 ms; aforo en el líder |
+| Webhook de cobro | 400 ms | Idempotente; no marca pagado dos veces |
+
+```yaml
+# capacidad-apertura-concierto.yaml
+rps:
+  colaIntentoPico: 2500
+  pagoAlTurno: 150
+  botsReventa: 10000
+hpa:
+  apiCola: { minPreca: 12, max: 20, metric: rps }
+  workersPago: { min: 6, max: 10, metric: concurrency }
+techos:
+  pasarelaCobrosPorSegundo: 150
+  aforoAsientos: 18000
+  logsGbEnCresta: 8
+degradacion:
+  - apagar recomendaciones de otros eventos
+  - ficha stale 30 s
+  - captcha de riesgo y 429 a bots
+  - nunca saltar aforo ni marcar pagado sin pasarela
+paradaLoadTest:
+  p95ColaMs: 200
+  p95PagoMs: 800
+  errorInfra: 0.005
+```
+
+El *load test* dispara 3 min a 2 500 intentos/s en la cola y 150/s en pago, con *stub* de pasarela a 400 ms. Un mock a 20 ms invalidaría el p95 de cobro. Los bots a 10 000 req/s reciben 429 o *captcha* sin mover el p95 de cola más de 20 ms. El unitario es por entrada pagada. El laboratorio queda incompleto si dimensiona checkout síncrono a 2 500/s el segundo 0.
 
 ### Ejemplo C — Anti-ejemplo: lo que no se entrega
 

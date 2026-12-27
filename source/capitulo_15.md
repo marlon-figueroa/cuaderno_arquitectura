@@ -346,6 +346,54 @@ El paquete del laboratorio no se guarda como diploma: se regenera cuando cambia 
 
 No has “adoptado una arquitectura”. Has adoptado un **modo de decidir** —sobre el marketplace o sobre el caso del laboratorio— con evidencia, recortes y respeto por el legado. El resto es producción, incidentes y borrar el camino viejo cuando el nuevo sea aburrido.
 
+## 9. Errores frecuentes al cerrar el paquete
+
+El cierre de este cuaderno de **15 capítulos** falla de formas reconocibles: un póster de principios, un C4 que ya no coincide con producción, una ADR que nadie sustituye, o un relato único que mezcla conversión y pager. El mapa no cambia: fundamentos (1–2), dominio e integración (3–6), datos y plataforma (7–10), IA, seguridad y calidad (11–13), evolución (14–15). Esta sección recoge seis errores al empaquetar un caso de adopción. Cada fila nombra el síntoma, la causa y la corrección. El anti-ejemplo C (PowerPoint de principios) es el retrato conjunto.
+
+| Error | Síntoma | Causa de diseño | Corrección |
+|-------|---------|-----------------|------------|
+| Paquete = diapositivas de eslóganes | “Cloud-native, API first, IA responsable”; cero C4, ADR o SLO | Se confundió vocabulario con artefacto | C4, tres ADR, SLO, riesgos y checklist con hecho/faltante |
+| C4 muerto tras el caso 2 o el 4 | El dibujo muestra un monolito; producción ya extrajo lecturas o abrió país B | El diagrama se guardó como diploma | Regenerar contexto y contenedores cuando cambia el momento |
+| ADR acumuladas como verdad eterna | El caso 2 extrae catálogo y ADR-01 sigue diciendo “un solo despliegue” sin nota | No hay estado *sustituida* | La ADR nueva sustituye; la vieja queda como historia |
+| Checklist todo en verde | “El equipo está de acuerdo”; no hay diagrama detrás | Se marcó consenso oral | Cada casilla exige artefacto; faltante aceptable si está escrito |
+| Relato único a negocio y a ops | Producto oye PodDisruptionBudget; ops oye conversión | Se mezclaron las dos audiencias de la sección 7 | Relato dual: opciones y coste de espera; SLO, rollback, dual-run |
+| LLM o segundo país como flag | “Checkout inteligente” o “misma SPA con idioma” | Se saltó el mapa: 11–13 y 7–10 / 12 | Caso 3: hechos por `StockPort`; caso 4: región, IVA, residencia, SLO por país |
+
+```mermaid
+flowchart TD
+  momento[Momento del caso]
+  ccuatro[C4 contexto y contenedores]
+  adrs[Tres ADR con alternativa]
+  slos[SLO y rollback]
+  relato[Relato dual]
+  checklist[Checklist hecho o faltante]
+  momento --> ccuatro --> adrs --> slos --> relato --> checklist
+```
+
+El diagrama es el orden del paquete, no un estilo. Sin momento (MVP, crecimiento, legado+IA, segundo país) el C4 no sabe qué restricción dibujar. Sin SLO, extraer o abrir país B no se puede operar. El checklist cierra: marca hecho solo con artefacto.
+
+> **Detén y diseña.** Elige **un** error de la tabla sobre tu caso (o sobre el marketplace en el caso 2 o 4). Escribe qué artefacto faltaría el lunes de campaña y qué frase oiría negocio frente a la que oiría operaciones.
+
+### Guardar el paquete como diploma
+
+El laboratorio final pide un directorio o una wiki. El error es tratar esa entrega como certificado: se imprime, se archiva, y seis meses después el C4 miente. El caso 1 era monolito modular. El caso 2 extrajo lecturas de catálogo. Si el contexto sigue mostrando un solo contenedor de API y el listado ya vive en otro servicio, operaciones pagina un mapa falso. El caso 4 es más duro: un C4 con una sola región, después de abrir el país B, oculta residencia, pasarela local y SLO por país.
+
+La corrección es hábito, no herramienta nueva. Cuando cambia dueño, tráfico o regulación, se regenera el paquete. Una ADR que ya no se cumple pasa a *sustituida*. Un SLO que nadie mira es un adorno. El mapa de 15 capítulos sirve para saber **qué reabrir**: un segundo país reabre datos (7), coste (10) y cumplimiento (12); un asistente de soporte reabre IA (11), identidad (12) y el strangler (14). No hace falta un capítulo 16.
+
+### Checklist en verde y relato único
+
+Marcar el checklist de la sección 6 todo en verde “porque hay acuerdo” vacía el filtro. Sin C4 no hay contexto (Capítulo 1). Sin ADR no hay alternativa descartada (Capítulo 2). Sin SLO no hay medida (Capítulo 13) ni presupuesto de p95 (Capítulo 10). Un faltante escrito —“PII de talleres en logs: pendiente”— es más honesto que un verde de cortesía. El ejemplo A de recambios ya lo muestra: dual-run de stock hecho; PII en logs faltante.
+
+El relato único es el otro cierre falso. Negocio necesita opciones, coste de espera y recortes (“no tocamos el cobro; un tercio de equipo un trimestre”). Operaciones necesita C4, SLO, flag de rollback, dual-run y secretos. La ADR se firma cuando **ambas** audiencias han oído su párrafo. Si solo negocio dice sí, ops lo descubre en el incidente. Si solo ops dice sí, producto cancela el presupuesto. El Capítulo 14 ya pidió diez líneas por audiencia; este capítulo exige que esas líneas existan en el paquete, no en el chat.
+
+### Saltar el mapa: IA en el cobro o país B como idioma
+
+Dos atajos reaparecen al adoptar. El primero: meter un LLM en checkout porque el caso 3 “ya habla de IA”. El mapa 11–13 lo impide: el modelo es un contenedor con contratos; el hecho de stock vive en `StockPort`; el cobro no espera al generador. El segundo: abrir el segundo país con un flag de idioma. El mapa 7–10 y 12 lo impide: dueño de escritura por región, `TaxPort`, residencia, restore ensayado en B, SLO que no promedie un 99,5 % mundial con un 97 % local.
+
+La corrección es regenerar el paquete, no clonar el del país A. ADR-05 a 07 del caso 4 existen para eso. El rollback es “país B cerrado”, no “apagar el marketplace entero”. Si el primer país aún no extrae lecturas, abrir el segundo multiplica el acoplamiento: el caso 4 no sustituye al 2. Un PowerPoint que promete “internacionalizar y agentes” sin C4 de dos regiones ni SLO por país no es un paquete de este cuaderno.
+
+Estos seis errores cierran el laboratorio igual que el checklist: artefacto, estado de ADR, relato dual y mapa de 15 capítulos. El paquete no certifica una arquitectura. Deja una conversación que se puede reabrir cuando el contexto cambie.
+
 ## Resumen del capítulo
 
 1. El cuaderno se usa como mapa de preguntas, no como receta que termina en un estilo de moda.
@@ -438,6 +486,21 @@ El checklist de este ejemplo, en extracto: C4 hecho; tres escenarios hechos; ADR
 **Checklist (extracto lleno).** C4 contexto y contenedores: hecho. Tres escenarios con medida: hecho. Restricción HIS y región: hecho. ADR con alternativa: hecho. Contratos de token e idempotencia de cita: hecho. Dueño de `appointments`: hecho. SLO y rollback: hecho. Clasificación de historia clínica: hecho. Trazas portal → agenda → vídeo: hecho. Coste del minuto de vídeo: anotado como techo (Capítulo 10). Ítem faltante aceptable: IA de soporte, fuera de alcance de este incremento.
 
 El paquete cabe en las mismas secciones que el ejemplo A. Cambia el invariante (hueco único y secreto clínico frente a no vender de más).
+
+**Relato dual ya escrito (misma ADR-02).** *Negocio:* “Abrimos vídeo en una clínica piloto. Si el HIS no cuadra en catorce días, no cortamos. No hay diagnóstico automático. El resto de la red sigue presencial.” *Operaciones:* “Sombra 14 días, divergencia < 0,5 %. Flag off cierra teleconsulta y deja agenda. ACL de solo lectura. El HIS no se apaga. SLO de sala y de agenda separados.”
+
+**Checklist del paquete (hecho / faltante).**
+
+| Ítem | Estado | Artefacto |
+|------|--------|-----------|
+| C4 contexto con HIS fuera | Hecho | Vista de la entrega |
+| ADR-01 a 03 con alternativa | Hecho | Reescritura del HIS; LLM de diagnóstico |
+| Dual-run 14 días y rollback | Hecho | Flag que cierra teleconsulta |
+| Residencia de historia | Hecho | Restricción escrita |
+| Restore ensayado del almacén de citas | Faltante | No marcar verde |
+| IA de soporte | Faltante aceptable | Fuera de este incremento |
+
+Si la red abre una segunda región, el paquete regenera C4, residencia y SLO: no basta un flag de idioma. Un asistente de “preparar la cita” reabre el mapa 11–13 y no lee la historia completa. El checklist se vuelve a anexar; no se hereda el verde anterior.
 
 ### Ejemplo C — Anti-ejemplo: PowerPoint de principios
 

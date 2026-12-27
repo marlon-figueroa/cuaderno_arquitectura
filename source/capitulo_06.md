@@ -623,6 +623,63 @@ Un error frecuente es dejar que cada vendedor grande tenga un **adaptador punto 
 
 Este mapa es el entregable del laboratorio: no es un inventario de microservicios ([Capítulo 4](capitulo_04.md)), es un inventario de **contratos**.
 
+## 9. Errores frecuentes en el marketplace
+
+Los contratos del marketplace se rompen de formas repetibles. El síntoma aparece en la SPA, en el partner o en la factura de reintentos; la causa suele estar en el borde, en el código de error o en un payload que cruzó un *bounded context* sin traducir. Esta sección no inventa un estilo nuevo: recoge fallos que el laboratorio debe poder diagnosticar con la tabla, el diagrama y un ejemplo B2C concreto.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| POST de pedido sin clave | Dos pedidos y dos cobros tras un doble clic o un reintento de red | `POST /v1/orders` trata cada intento como alta nueva | Exigir `Idempotency-Key`; misma clave y mismo cuerpo devuelve el mismo `orderId` |
+| Stock agotado como 500 | La SPA reintenta el pago; soporte ve “error interno” | El checkout mapea un conflicto de negocio a fallo de infraestructura | 409 `stock.insufficient`; la SPA no reintenta igual que ante un 503 |
+| Gateway con reglas de precio | Cada campaña 11.11 redespliega el perímetro; BFF y checkout discrepan | Descuentos y envío gratis viven en el API Gateway | Precios en catálogo y checkout; el gateway autentica, enruta y limita |
+| Webhook con el agregado entero | El vendedor parsea campos internos; un cambio de `Order` rompe partners | El worker publica el modelo de persistencia, no un evento de integración | Payload mínimo `order.paid` + AsyncAPI; `eventId` y HMAC |
+| Offset en el feed vivo | Páginas duplicadas o huecos cuando entran pedidos nuevos | `GET /v1/orders` del comprador usa `page=3` sobre un conjunto que cambia | Cursor opaco y `limit` máximo; offset solo en backoffice con rango de fechas |
+| SPA habla con el ERP | La ficha muestra códigos SAP; un timeout SOAP bloquea el clic | No hay ACL; el cliente conoce el legado | ACL única; la SPA ve `availableForSale`; HIS o ERP quedan detrás |
+
+```mermaid
+flowchart LR
+  spa[SPA comprador]
+  gw[API Gateway]
+  checkoutApi[Checkout]
+  ordersApi[Orders]
+  vendorHook[Vendor webhook]
+  aclStock[ACL inventario]
+  erpLegacy[ERP legado]
+  spa --> gw --> checkoutApi
+  checkoutApi --> aclStock --> erpLegacy
+  checkoutApi --> ordersApi
+  ordersApi --> vendorHook
+  spa -.->|sin ACL| erpLegacy
+```
+
+La flecha punteada es el atajo que hay que rechazar en revisión: el canal del comprador no conoce el maestro de stock. El camino sólido pasa por checkout, ACL y un webhook mínimo hacia el vendedor.
+
+> **Detén y diseña.** Elige un error de la tabla que ya hayas visto en un marketplace o en un laboratorio. Escribe el síntoma que vería el comprador, el código HTTP que debería salir y quién es dueño de la corrección (gateway, checkout, ACL o worker de webhooks). Si tu frase culpa a “la red” sin nombrar el contrato, reescríbela.
+
+### Doble cobro por reintento de `POST /v1/orders`
+
+Una compradora pulsa **Pagar** en el móvil. El BFF envía `POST /v1/orders` con el carrito de 79,90 EUR. La red del operador corta la respuesta: el pedido ya existe en checkout, pero la app solo ve un timeout. El usuario reintenta. Sin `Idempotency-Key`, el segundo POST crea `ord-8842` además de `ord-8841`, reserva stock dos veces y dispara dos autorizaciones en la pasarela.
+
+El contrato correcto trata la clave como parte del recurso de creación. El cliente genera una clave estable por intento de compra (por ejemplo el identificador del carrito más un nonce de sesión). Checkout guarda la clave, el hash del cuerpo y el `orderId` resultante. El segundo POST con la misma clave y el mismo cuerpo responde 200 con `ord-8841`. Si la clave se reutiliza con otro importe, responde 409 `idempotency.conflict`: no es un 500 y no se cobra “por si acaso”.
+
+La pasarela exige la misma disciplina. El adaptador de pagos envía su propia clave de autorización ligada al `orderId`. Un webhook `payment.succeeded` duplicado no vuelve a marcar el pedido: el inbox del [Capítulo 5](capitulo_05.md) ya vio ese `eventId`. El mapa de APIs del laboratorio debe mostrar las dos claves: la del POST del comprador y la del cobro.
+
+### 409 de negocio frente a 503 de dependiente
+
+En el 11.11 el SKU `sku-2044` llega a cero unidades reservables. Un comprador confirma el carrito. Si checkout responde 500, la SPA interpreta un fallo transitorio y reintenta cada dos segundos. Cada reintento golpea la ACL y el ERP. El síntoma en métricas es un pico de 5xx y de latencia de inventario; el síntoma de negocio es stock fantasma y colas de soporte.
+
+La tabla de códigos separa causas. Stock insuficiente, hueco de envío ya tomado o clave de idempotencia en conflicto son **409** con un `code` estable. Pasarela en *circuit breaker*, ERP fuera de timeout o PostgreSQL no disponible son **503** con `Retry-After` cuando aplique. Un 400 cubre el JSON inválido. Un 429 cubre la cuota del gateway. El *contract test* del laboratorio falla si stock 0 sale como 500 o si la pasarela caída sale como 409: el cliente no puede adivinar si debe corregir el carrito o esperar.
+
+La SPA muestra mensajes distintos. En 409 `stock.insufficient` pide quitar la línea. En 503 `payment.unavailable` ofrece reintentar más tarde y no vacía el carrito. Esa UX es parte del contrato, no un detalle de *frontend*.
+
+### Partner que recibe el `Order` interno
+
+Un vendedor mediano integra el marketplace para enterarse de pedidos pagados. El primer *sprint* “funciona”: el worker hace POST del JSON completo de `orders`, con `internalWarehouseCode`, `fraudScore` y el snapshot de la pasarela. Tres meses después catálogo añade `promisedShipBy` y renombra un campo de línea. El partner rompe en producción. El equipo de pedidos descubre que hay catorce conectores distintos, cada uno con un *fork* del agregado.
+
+El arreglo es productizar el borde. El webhook `order.paid` lleva `eventId`, `orderId`, `vendorId`, importe y, en v1.1, `promisedShipBy` opcional. El AsyncAPI de la sección 6 congela canal, firma y payload. El partner responde 2xx; 5xx dispara reintento con el mismo `X-Event-Id`; 4xx persistente va a DLQ. Si una cadena grande no puede cumplir el contrato público, se aísla **su** ACL, no se ensucia el núcleo de pedidos. El sandbox usa la misma semántica con otros datos, para que el *contract test* del vendedor corra antes del *go-live*.
+
+El mismo criterio aplica a la pasarela: el marketplace no almacena PAN; consume *intents* y webhooks firmados. Un BFF que reenvía el cuerpo crudo de Stripe o Adyen a la SPA acopla el canal a un proveedor y filtra datos que el comprador no necesita.
+
 ## Resumen del capítulo
 
 1. Una API es un **contrato** con consumidores, semántica de fallo y pruebas; no un listado de URLs.
@@ -736,6 +793,38 @@ El dominio: una red de clínicas ofrece **teleconsulta**. Actores: paciente (app
 **Mini-ADR:** *Contexto:* el paciente reserva desde el móvil; el HIS es maestro de agenda y a menudo lento. *Decisión:* BFF móvil + ACL; reserva síncrona con timeout 2 s; 503 si el HIS no responde (no confirmar cita a ciegas). *Alternativa descartada:* la app llama al HIS con el modelo HL7. *Consecuencias:* una traducción; degradación visible. *Estado:* aceptada.
 
 **Contract test:** productor = Appointments; consumidor = BFF móvil. Falla si `slotId` falta, si un hueco ocupado no es 409 `slot.taken`, o si el BFF recibe un campo `hisEpisodeId`.
+
+**Reserva idempotente (extracto YAML del contrato de citas):**
+
+```yaml
+# appointments-v1: POST /v1/appointments
+operationId: createAppointment
+headers:
+  Idempotency-Key:
+    required: true
+    description: estable por intento de reserva del paciente
+request:
+  required: [slotId, patientId, copayIntentId]
+  properties:
+    slotId: { type: string }
+    patientId: { type: string }
+    copayIntentId: { type: string }
+responses:
+  "201":
+    body: { appointmentId: string, status: reserved, startsAt: date-time }
+  "200":
+    description: replay de la misma clave y el mismo cuerpo
+  "409":
+    codes: [slot.taken, idempotency.conflict, copay.required]
+  "503":
+    codes: [his.unavailable, copay.unavailable]
+webhook:
+  event: appointment.confirmed
+  headers: [X-Event-Id, X-Signature]
+  payloadMin: [eventId, appointmentId, patientId, startsAt]
+```
+
+La app genera la clave al pulsar **Reservar**. Si el HIS tarda y el móvil reintenta, el segundo POST no bloquea un segundo hueco. Un `slot.taken` pide elegir otra hora; un `his.unavailable` pide esperar, sin confirmar la cita a ciegas. El webhook `appointment.confirmed` no incluye `hisEpisodeId` ni el código de prestación: el BFF del paciente no es el portal clínico. El laboratorio de telemedicina se considera incompleto si la reserva puede duplicarse o si el HIS aparece en el payload de la app.
 
 ### Ejemplo C — Anti-ejemplo: gateway que calcula precios y GraphQL público sin profundidad
 

@@ -383,6 +383,65 @@ El mapa no es una lista de productos de un hiperescalador. **Borde:** home, fich
 
 Se revisa cuando cambia un atributo de calidad: un checkout global no se “pone en el borde”; se replican lecturas y el stock sigue teniendo un líder. Un vídeo de 2 GB sale de FaaS y entra en un *job*. La IDP evita que un equipo nuevo descubra este mapa por Slack: el *golden path* ya trae zona, SLO, techo de concurrencia y presupuesto de GB-segundo.
 
+## 8. Errores frecuentes en el marketplace
+
+Serverless se rompe cuando el runtime se elige por moda y no por forma de carga, p99 o techo de cuenta. El síntoma es un clic de pagar que espera un cold start, un webhook de cobro que recibe 429 porque las miniaturas ocuparon el cupo, o una factura de GB-segundo que supera a tres réplicas calientes. Esta sección recoge esos fallos con causa y corrección, anclados al marketplace B2C.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| Checkout en FaaS síncrono | El p99 de pagar incluye arranque; en valle el clic tarda segundos | `POST /checkout` entra a una función con VPC y ORM | Contenedor caliente (Capítulo 8); FaaS prohibido en `checkout.syncPath` |
+| Miniaturas sin techo de concurrencia | El 11.11 el webhook de pago recibe 429 de la cuenta | Todas las funciones escalan contra el mismo cupo regional | `concurrencyCeiling` en miniaturas; concurrencia reservada al dinero |
+| Cadena síncrona de tres funciones | Timeouts multiplicados y triple cold start en un solo clic | A llama a B y B llama a C por HTTP | Evento + consumidores idempotentes, u orquestador si el flujo es de negocio |
+| Webhook sin inbox ni DLQ | Doble correo o cobro duplicado; evento perdido tras N reintentos | El *handler* asume entrega exactamente una vez | Inbox por `eventId`; DLQ obligatoria; reintento seguro |
+| Ficha HTML en función regional | Cada GET paga cold start; el origen sirve HTML cacheable | Se ignoró el borde y el TTL | CDN / edge con TTL; precio promocional puede ir atrasado; stock de cobro no se cachea |
+| Función de 40 minutos | Timeout, reintentos caros y payload enorme | Un *batch* de comisiones o un vídeo se metió en FaaS | Job en contenedor; el evento lleva referencia al objeto, no el blob |
+
+```mermaid
+flowchart LR
+  comprador[Comprador]
+  cdn[CDN ficha]
+  bff[BFF contenedor]
+  checkoutSvc[Checkout caliente]
+  pasarela[Pasarela]
+  hookFn[Funcion webhook]
+  thumbsFn[Funcion miniaturas]
+  cupo[Cupo de cuenta]
+  comprador --> cdn
+  comprador --> bff --> checkoutSvc --> pasarela
+  pasarela --> hookFn
+  thumbsFn --> cupo
+  hookFn --> cupo
+  checkoutSvc -.->|FaaS sincrono| hookFn
+```
+
+La flecha punteada es el atajo prohibido: el clic de pagar no entra a una función. Ficha vive en el borde; checkout permanece caliente; webhook y miniaturas comparten cupo, así que el techo de las miniaturas protege al dinero.
+
+> **Detén y diseña.** Elige webhook de pasarela o ficha de producto. Escribe runtime, timeout, techo de concurrencia y un número de p95 en frío. Si la ficha acepta cold start en el GET síncrono, o si el webhook no tiene inbox, corrige el mapa de runtimes antes del laboratorio.
+
+### El clic de pagar que espera el sandbox
+
+Martes a las 7:10, valle de tráfico. Una compradora confirma el carrito. El API Gateway invoca una función `checkout` que no se ha ejecutado en veinte minutos. El runtime descarga el paquete, abre el sandbox, inicializa el ORM y entra en VPC para alcanzar PostgreSQL. El p95 en caliente del *handler* era 400 ms; el p95 en frío supera 2 s. El presupuesto de 800 ms del [Capítulo 10](capitulo_10.md) ya se rompió antes de llamar a la pasarela.
+
+El cold start no es un detalle de proveedor: es el coste de escalar a cero. En el webhook de `payment.succeeded` esos cientos de milisegundos caben, porque la pasarela reintenta y el comprador ya vio la confirmación asíncrona. En el clic síncrono no caben. *Provisioned concurrency* todo el mes acerca el coste al de un Deployment y pierde la ventaja del valle. El *golden path* `event-function` declara `forbiddenIn: checkout.syncPath` precisamente para que el *pipeline* falle si alguien “prueba Lambda en pagar”.
+
+La misma función con pool de ORM agrava el origen. Ochenta invocaciones concurrentes abren ochenta conexiones y agotan `max_connections`. El contenedor caliente reutiliza un pool acotado. VPC se reserva a caminos privados medidos, con ADR, no como default de toda función.
+
+### Miniaturas que se comen el cupo del cobro
+
+Un vendedor publica 200 SKU con seis fotos cada uno. El bucket dispara 1 200 eventos. La función de miniaturas no tiene techo propio y escala hasta el cupo regional de la cuenta. En paralelo, la pasarela envía webhooks de pago. Esas invocaciones reciben 429. El pedido queda autorizado en la pasarela y pendiente en Orders. Soporte ve “pagos que no confirman”; la causa es un vecino de ráfaga, no la pasarela.
+
+La cuenta tiene un techo; la arquitectura reparte ese techo. Miniaturas declaran `concurrencyCeiling` (por ejemplo 50) y una DLQ si el objeto no se puede leer. El webhook de dinero tiene concurrencia reservada en campaña, con fecha de baja el 12.11. El correo y el *fan-out* al vendedor viven en el mismo régimen: trabajo útil, nunca por delante del inbox de pagos. El tablero de la IDP muestra throttles por función, no solo errores del *handler*.
+
+El payload también importa. El evento lleva la clave del objeto en *storage*, no el JPEG. Un *handler* que recibe 8 MB por foto alarga duración, GB-segundo y riesgo de timeout. El *golden path* limita el payload síncrono y empuja el binario al almacén.
+
+### Tres funciones en serie detrás de “confirmar pedido”
+
+Un diseño “todo serverless” encadena `reserveStock`, `capturePayment` y `createShipment` como llamadas HTTP síncronas entre funciones. Cada salto suma timeout y, en frío, un arranque. Si `createShipment` tarda, el comprador espera; si `capturePayment` reintenta sin idempotencia, hay dos capturas. El fallo de una miniatura no debería revertir un cobro, pero la cadena síncrona acopla destinos que el [Capítulo 5](capitulo_05.md) ya había separado.
+
+El flujo de dinero usa orquestación explícita o un checkout contenedorizado que reserva y cobra con timeouts. Los efectos laterales (indexar, miniatura, aviso al vendedor, correo) salen por evento. Cada consumidor es idempotente. Si el indexador falla, el pago permanece. Si el webhook se reintenta, el inbox ignora el `eventId` ya visto. Encadenar FaaS síncrono replica el peor acoplamiento de un monolito distribuido, con factura de gateway y de reintentos.
+
+El laboratorio clasifica cada capacidad con esa pregunta: ¿el usuario espera en el clic, o el trabajo puede ocurrir después del hecho `OrderPaid`? La primera familia se queda en proceso caliente. La segunda puede escalar a cero.
+
 ## Resumen del capítulo
 
 1. Serverless transfiere operación de servidores al proveedor; no transfiere diseño, seguridad ni límites. FaaS, BaaS y contenedores bajo demanda no son el mismo modelo.
@@ -545,6 +604,37 @@ flowchart LR
 **Coste (Capítulo 10).** Miniaturas: GB-segundo bajo si el *handler* redimensiona un JPEG ya en *storage*. Transcode en FaaS pierde por duración y timeout; un *job* que escala a cero gana frente a 4 réplicas 24/7 de *ffmpeg*. En el alumno, el coste dominante es *egress* de CDN.
 
 **Qué sí entregar.** Tabla de zonas, Mermaid del *pipeline*, defaults de miniaturas, transcode fuera de FaaS, un dato no cacheable (progreso o matrícula), mini-ADR miniatura FaaS / transcode job.
+
+**Defaults de la función de miniaturas (extracto YAML):**
+
+```yaml
+# idp/golden-paths/event-function-thumbs.yaml
+id: event-function-thumbs
+runtime: faas
+trigger: object.created
+defaults:
+  timeoutSeconds: 10
+  memoryMb: 1024
+  concurrencyCeiling: 50
+  reservedConcurrency: 0
+  vpc: false
+  dlq: true
+  idempotency: inboxByObjectKeyAndEtag
+  payload: objectRefOnly
+  tracing: otel
+slo:
+  handlerP95MsWarm: 800
+  coldStartP95Ms: 2000
+forbiddenIn:
+  - course.syncPath
+  - checkout.syncPath
+costMetric: gbSecondsPerMonth
+exceptionsRequireAdr:
+  - timeoutSecondsAbove10
+  - payloadInlineBlob
+```
+
+La miniatura tolera cold start porque el autor ya subió cientos de megabytes. El GET de la ficha del curso no usa esta plantilla: va a CDN. Si el *handler* recibiera el JPEG en el evento, `payloadInlineBlob` exigiría ADR y casi siempre se rechazaría. El techo 50 evita que una publicación masiva deje sin cupo al webhook de matrícula. Transcodificar HLS sigue fuera de este YAML: es `batch-job` con minutos de CPU, no una función de 10 s. El progreso del alumno y la matrícula pagada no se cachean en el borde: un TTL de ficha no puede servir un “ya estás inscrito” falso.
 
 ### Ejemplo C — Anti-ejemplo: checkout en FaaS con VPC, ORM y timeout 30 s
 

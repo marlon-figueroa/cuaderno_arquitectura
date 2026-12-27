@@ -469,6 +469,65 @@ const catalog: RuntimePort = {
 
 Ese tipo no existe en Kubernetes: existe en tu cuaderno de decisiones. El orquestador ejecuta; la arquitectura elige **qué** merece un Deployment.
 
+## 9. Errores frecuentes en el marketplace
+
+La vista de despliegue falla cuando el YAML contradice el escenario de calidad: el checkout se queda sin endpoints, el ERP lento reinicia pods, o la imagen de las 3:00 no es la que se probó. Estos errores aparecen en marketplaces que “ya tienen Kubernetes” y siguen sin probes distintas, sin digest ni PDB. El laboratorio debe poder señalarlos en el diagrama y en el manifiesto.
+
+| Error | Síntoma | Causa | Corrección |
+|-------|---------|-------|------------|
+| `:latest` en producción | El incidente no se reproduce; *staging* y prod divergen | El Deployment apunta a una etiqueta mutable | Imagen por digest; promover el mismo artefacto que pasó CI |
+| *Liveness* pega al ERP | CrashLoop cuando el SOAP de stock tiembla | *Liveness* y *readiness* son el mismo HTTP al legado | *Liveness* local; ERP detrás de ACL; como mucho *readiness* de la ACL |
+| Sin requests ni limits | Checkout muere cuando el worker de informes satura el nodo | QoS *BestEffort*; vecino ruidoso | Requests/limits; memoria de checkout request = limit (*Guaranteed*) |
+| Rolling deja cero pods | Durante el deploy, `POST /checkout` no tiene endpoints | `maxUnavailable` alto y sin PDB | PDB `minAvailable` y `maxUnavailable: 0` con `maxSurge` |
+| PostgreSQL en `emptyDir` | Al reprogramar el pod desaparecen pedidos | El registro se trató como proceso desechable | Base gestionada o PVC con backup y ensayo de restore (Capítulo 7) |
+| HPA sin máximo | Un *scraper* escala búsqueda a decenas de pods y dispara la factura | Elasticidad sin techo ni métrica de cola | Mínimo, máximo y métrica; precalentado 11.11 (Capítulo 10) |
+
+```mermaid
+flowchart LR
+  ingress[Ingress]
+  svcChk[Service checkout]
+  podA[Pod checkout A]
+  podB[Pod checkout B]
+  pg[(PostgreSQL gestionado)]
+  acl[ACL inventario]
+  erp[ERP legado]
+  ingress --> svcChk
+  svcChk --> podA
+  svcChk --> podB
+  podA --> pg
+  podB --> pg
+  podA --> acl --> erp
+  podA -.->|liveness al ERP| erp
+```
+
+La flecha punteada es el probe ilegal: el proceso de checkout no debe reiniciarse porque el legado no responde. El Service solo envía tráfico a pods *ready*; PostgreSQL vive fuera del ciclo de vida del Deployment.
+
+> **Detén y diseña.** Dibuja checkout con dos réplicas. Marca qué probe es *liveness*, cuál es *readiness* y qué pasa si el ERP tarda 8 s. Escribe el PDB y `maxUnavailable` que impiden cero endpoints durante un rolling. Si *liveness* incluye al ERP o el rolling puede apagar las dos réplicas a la vez, corrige el manifiesto antes del laboratorio.
+
+### CrashLoop el viernes por un SOAP lento
+
+El inventario legacy tiene un pico de cierre de almacén los viernes a las 18:00. El *liveness* de `checkout-api` llama a `GET /health` de la ACL, y esa ruta espera al ERP. Cuando el SOAP pasa de 200 ms a 8 s, el probe falla, Kubernetes mata el pod y el reemplazo vuelve a esperar al ERP. El síntoma en el clúster es CrashLoopBackOff. El síntoma para la compradora es que pagar deja de responder, aunque PostgreSQL y la pasarela estén sanos.
+
+*Liveness* responde a una pregunta estrecha: ¿este proceso debe reiniciarse? Un *deadlock* interno o un HTTP local que no acepta conexiones sí. Un dependiente lento no. *Readiness* responde otra: ¿puedo recibir tráfico? Checkout puede exigir PostgreSQL en *readiness* porque sin registro no hay pedido durable. La ACL puede poner su propia *readiness* en falso y dejar que checkout degrade: no vender sin reserva, no reiniciar en bucle. El [Capítulo 5](capitulo_05.md) ya pidió timeout y breaker; el orquestador no sustituye esa táctica con un kill.
+
+El laboratorio debe escribir las dos rutas (`/health/live` y `/health/ready`) y justificar cada dependencia. Copiar el mismo *handler* en ambos probes es el error más barato de cometer y el más caro un viernes.
+
+### Rolling update que apaga el cobro
+
+Hay cuatro réplicas de checkout. El Deployment declara `replicas: 4`, `maxUnavailable: 2` y ningún PDB. Un *drain* de nodo por upgrade del clúster coincide con el rolling de una imagen nueva. El Service se queda sin endpoints *ready* durante decenas de segundos. El BFF devuelve 503. En 11.11 esos segundos son pedidos perdidos y reintentos que duplican carga.
+
+El arreglo combina tres números. `maxUnavailable: 0` y `maxSurge: 1` hacen nacer un pod nuevo antes de retirar uno viejo. El PDB `minAvailable: 2` impide que un drain voluntario deje el cobro por debajo del mínimo. *Readiness* retrasa la entrada del pod nuevo hasta que PostgreSQL responde. `preStop` y un `terminationGracePeriodSeconds` holgado dejan terminar el cobro en vuelo tras `SIGTERM` (doce factores: apagado elegante). Sin esa combinación, “tenemos cuatro réplicas” no es disponibilidad: es un recuento en reposo.
+
+Catálogo puede tolerar un rolling más agresivo. Checkout no comparte esa holgura. El HPA del [Capítulo 10](capitulo_10.md) no corrige un Service vacío: escala réplicas, no inventa endpoints durante un drain mal configurado.
+
+### El job de informes como vecino ruidoso
+
+Noche de conciliación. Un *Job* genera el CSV de comisiones sin `resources`. En el mismo nodo vive un pod de checkout con memoria sin limit. El job pide 3 GiB, el kernel OOM-killea al proceso *BestEffort* y el cobro pierde una réplica. El HPA sube otra, que puede caer en el mismo nodo. El síntoma parece “Kubernetes inestable”; la causa es QoS.
+
+Checkout declara CPU y memoria. En memoria, request = limit para clase *Guaranteed*: el orquestador no lo elige primero al reclamar RAM. El worker de envíos puede ser *Burstable* si su retraso no tumba el clic de pagar. El job de informes lleva techo y, si hace falta, un *namespace* con *ResourceQuota*. Las tres réplicas de checkout se reparten en zonas: cuatro pods en un solo nodo no cubren el escenario de calidad del [Capítulo 1](capitulo_01.md).
+
+La imagen sigue siendo el artefacto. `checkout-api@sha256:…` es lo que se promovió desde *staging*. `:latest` convierte el OOM de las 3:00 en una investigación sin binario reproducible. El registry, el digest y los limits son la misma disciplina: saber qué corre y cuánto puede comer.
+
 ## Resumen del capítulo
 
 1. **Cloud-native** es elasticidad, automatización, salud y observabilidad; no un catálogo de logos CNCF.
@@ -567,6 +626,47 @@ El dominio cambia: un SaaS B2B de facturación para comercios. El **control plan
 **Rollout:** PDB `minAvailable: 1` en `admin-api`; en `invoice-api`, `maxUnavailable: 0`. Imagen por digest. `:latest` solo en el portátil.
 
 **Mini-ADR:** *Contexto:* picos de cierre; el plano de control no puede caer con el de datos. *Decisión:* dos namespaces, cuotas, HPA solo en data plane, BD gestionadas separadas. *Alternativa descartada:* un Deployment único “saas-api” (el PDF se come la CPU de altas). *Consecuencias:* más objetos; factura y tenant no comparten OOM. *Estado:* aceptada.
+
+**Manifiesto recortado de `invoice-api` (laboratorio SaaS):**
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invoice-api
+  namespace: data
+spec:
+  replicas: 4
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    spec:
+      containers:
+        - name: invoice
+          image: registry.internal/invoice-api@sha256:91ab
+          resources:
+            requests: { cpu: "500m", memory: "512Mi" }
+            limits: { cpu: "1000m", memory: "512Mi" }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8080 }
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8080 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: invoice-api
+  namespace: data
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: invoice-api
+```
+
+*Liveness* no llama al ERP del tenant. *Readiness* exige el primario de facturas. Memoria request = limit deja `invoice-api` en *Guaranteed*. El namespace `control` conserva su propia *ResourceQuota* para que un cierre de mes no desaloje `admin-api`. El HPA de `invoice-api` declara máximo 12; `pdf-worker` escala por profundidad de cola, no por CPU sola. El laboratorio B2B queda incompleto si el PDF y el alta de tenant comparten el mismo Deployment o si el YAML de producción usa `:latest`.
 
 ### Ejemplo C — Anti-ejemplo: `:latest` en prod y liveness que pega al ERP
 

@@ -385,6 +385,55 @@ Un modelo de amenazas sin dueño caduca. DevSecOps conecta el diseño con el flu
 
 Trade-off: más controles suben latencia y fricción (3-D Secure puede bajar conversión y subir integridad). Se registra en mini-ADR (Capítulo 2) con producto y fraude. En campañas 11.11 no se “apaga la seguridad”: se acuerda un perfil de riesgo y se observa (Capítulo 13).
 
+## 8. Errores frecuentes en el marketplace
+
+Los incidentes de checkout rara vez empiezan con un exploit de película. Empiezan con un atajo: el total viaja desde el SPA, el callback de la pasarela se acepta “porque llegó a nuestra URL”, o el PAN se cifra en Postgres “para no depender del proveedor”. Esta sección nombra seis errores del hilo B2C. Cada fila es defendible: síntoma, causa de diseño y corrección. No hay recetas de ataque ni de evasión.
+
+| Error | Síntoma | Causa de diseño | Corrección |
+|-------|---------|-----------------|------------|
+| Total calculado en el cliente | El comprador paga 1 EUR por un carrito de 80 EUR | El SPA es tratado como fuente de precio | Recalcular en servidor desde catálogo; la pasarela recibe solo ese monto |
+| Callback de pago sin verificar origen | Pedidos marcados `paid` sin cobro real | Confianza en la URL del webhook | Firma o mTLS; rechazo y métrica `payment_callback_rejected_total` |
+| PAN cifrado en Postgres | Alcance PCI inmanejable; soporte “ve la tarjeta” | Se confundió cifrado en reposo con tokenización | Campos hospedados de la pasarela; el marketplace guarda un token |
+| Secreto de pasarela en git o en staging=prod | Rotación imposible; un PR lee la clave de cobro | El CI es almacén de larga vida | Bóveda, secretos por entorno, gate que falla el build, rotación con evidencia |
+| Worker de correo con rol de administrador | Un job comprometido escribe precios o consulta Payments | Identidad de servicio copiada del monolito | Cuenta de workload con alcance mínimo; el worker no alcanza la pasarela |
+| `OrderPlaced` con dirección y token | Marketing y logs ven PII y dato de pago | El evento se usó como dump del pedido | Payload mínimo: ids, montos, estados; `shippingId`; token fuera del bus |
+
+```mermaid
+flowchart LR
+  spa[SPA]
+  checkout[API Checkout]
+  catalogo[Catalogo de confianza]
+  pasarela[Pasarela]
+  spa -->|sku y qty| checkout
+  checkout -->|relee precio| catalogo
+  checkout -->|monto recalculado| pasarela
+  spa -.->|amount del cliente| checkout
+```
+
+La flecha punteada es el error: el `amount` que envía el SPA no autoriza el cobro. Checkout relee precio y stock, recalcula y solo entonces habla con la pasarela. El Capítulo 13 medirá callbacks rechazados; este capítulo exige que el rechazo exista.
+
+> **Detén y diseña.** Elige **un** error de la tabla. Escribe el activo (monto, token, PII o secreto), el control que faltaba y la evidencia que un auditor pediría el lunes (test, log, gate de CI o mini-ADR). Sin payloads ni pasos de evasión.
+
+### Recalcular el total y no fiarse del SPA
+
+El navegador no es un límite de confianza. Un comprador, un script o un intermediario puede alterar el JSON del carrito. Si Checkout cobra el `amount` recibido, la categoría T de STRIDE ya está abierta. El síntoma en soporte es una disputa: “pagué lo que me mostró la web”. El síntoma en finanzas es un asiento que no cuadra con el catálogo.
+
+La corrección es aburrida y obligatoria. Checkout lee `sku` y cantidad, obtiene el precio vigente del catálogo de confianza, aplica cupón con reglas de servidor y envía a la pasarela solo ese monto. Un test de integración manda un `amount` distinto y espera rechazo o recálculo, nunca un cobro al precio del cliente. La evidencia es el log de auditoría con `orderId` y `amount` enviado, sin PAN. El laboratorio que “confía en HTTPS” no cierra CHK-T-01: TLS protege el tránsito; no convierte al SPA en dueño del precio.
+
+### Tokenizar; no cifrar el PAN en casa
+
+El anti-ejemplo C del laboratorio describe la tentación: columnas `pan_encrypted` y `cvv_encrypted`, clave en un `.env`, pantalla de soporte “ver tarjeta”. PCI DSS aplica si se almacena, procesa o transmite el dato de tarjetahabiente. Cifrar en reposo no saca backups, réplicas, DBA ni el proceso que descifra. El CVV no se almacena. Un evento `OrderPlaced` con el PAN, aunque vaya cifrado, sigue siendo dato de tarjeta en el bus. El restore del Capítulo 7 ampliaría el incidente.
+
+La corrección de alcance es tokenización: el comprador introduce la tarjeta en el componente de la pasarela; el marketplace recibe un token o `paymentIntentId`. Checkout envía importe, moneda, `orderId` e identidad. Nadie de soporte consulta la tarjeta porque el dato no existe. Si un legado aún recibe PAN, se documenta el alcance como restricción y el plan de salida hacia la pasarela, no un cifrado propio.
+
+### Secretos, identidades y el evento gordo
+
+Tres errores viajan juntos. La clave `PAYMENTS_API_KEY` en el README o compartida entre staging y producción impide rotar y convierte un PR en un cobro. El worker de notificaciones con rol de administrador convierte un fallo de correo en un incidente de privilegio (categoría E). El evento `OrderPlaced` con calle, teléfono y token convierte el bus en una copia no inventariada (Capítulo 6 y GDPR de la sección 6).
+
+La corrección es de identidad y de esquema. Secretos en almacén, inyección en runtime, dos generaciones durante la ventana de rotación, gate de CI que falla si el secreto aparece en el diff. Personas, servicios y automatización no comparten credencial. El worker publica correo; no crea `PaymentIntent`. El evento lleva ids y estados; la dirección se resuelve por `shippingId` en el consumidor que de verdad entrega. El agente del Capítulo 11 hereda la misma regla: si el campo no está en la finalidad de soporte, no entra al prompt.
+
+El modelo STRIDE del laboratorio no está cerrado si la tabla tiene ocho filas y el diagrama sigue mostrando el PAN como dato almacenado, o si el gate de secretos es un aviso. Evidencia, dueño y fecha de revisión convierten el taller en backlog.
+
 ## Resumen del capítulo
 
 1. La seguridad es un atributo de calidad: DevSecOps la incorpora al ciclo de diseño, build y operación, no al final.
@@ -533,6 +582,17 @@ flowchart LR
 **Identidad.** Cliente ≠ operador de oficina ≠ `service:transfer-engine` ≠ job de extractos. El motor puede `ledger:Post`; extractos solo lee. Zero trust: el core rechaza un cargo que no venga del motor, aunque el paquete esté en la red interna.
 
 **Qué sí entregar.** Diagrama con límites, ocho filas STRIDE de **transferencias**, inventario con TTL, identidades separadas, párrafo de que el banco no guarda secretos de canal en git, y evidencia de rotación de la clave del procesador. Solo defensa: controles, no pruebas de intrusión.
+
+**Callback de liquidación y estado `pending`.** El procesador externo avisa minutos después, a veces duplicado. El motor persiste `transferId`, `providerRef` y el importe releído **antes** de esperar el aviso. El callback se autentica (firma o mTLS) antes de tocar el ledger. Un aviso sin fila puente va a cuarentena. El segundo aviso con el mismo `providerRef` no vuelve a debitar. Si el core no confirmó el saldo, la transferencia sigue `pending`.
+
+| Control | Evidencia | Dueño |
+|---------|-----------|-------|
+| MFA en la orden; sesión de corta vida | Logs de auth sin secretos | Canales |
+| Motor relee IBAN destino e importe | Test de integración; auditoría de monto | Transferencias |
+| Callback firmado; huérfanos en cuarentena | Métrica de callbacks rechazados | Transferencias + operaciones |
+| Core rechaza cargo que no viene del motor | Identidad de servicio | Core |
+
+**Rotación.** Cadencia didáctica: 90 días, y menos de 1 h tras un hallazgo en CI. Ventana de dos generaciones. Evidencia: identificador del secreto (nunca el valor), fecha, actor, `secretScan: pass` y una transferencia de prueba en staging. Staging no comparte clave con producción. El IBAN no es etiqueta de métrica; el saldo no va a logs; `TransferPosted` lleva ids, importe y estado. Un callback huérfano es incidente de dinero (Capítulo 13).
 
 ### Ejemplo C — Anti-ejemplo: PAN cifrado en tu Postgres “porque AES”
 
