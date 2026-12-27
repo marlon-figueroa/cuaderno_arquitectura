@@ -569,6 +569,10 @@ Por rol, el recorte cambia: **producto** se queda con 1, 2, 10, 15 (escenarios, 
 
 Señal de que el paquete está vivo: cada trimestre se sustituye al menos una ADR, se revisa un SLO con dato real y se retira un flag o un adaptador que ya no hace falta. Si el wiki solo crece y nunca borra, el cuaderno se usó como plantilla y no como hábito. Vuelve al Capítulo 2 (estados de ADR) y al 14 (retiro del dual-run): el cierre no es un PDF, es el próximo incremento que puedes revertir.
 
+```{=latex}
+\newpage
+```
+
 ## Glosario
 
 | Término | Definición breve |
