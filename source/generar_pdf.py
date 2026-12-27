@@ -18,8 +18,10 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -428,8 +430,6 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = Fals
     if bw and MERMAID_BW_CONFIG.is_file():
         base_args.extend(
             [
-                "-t",
-                "base",
                 "-c",
                 str(MERMAID_BW_CONFIG),
                 "--size",
@@ -441,8 +441,6 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = Fals
     elif navy and MERMAID_NAVY_CONFIG.is_file():
         base_args.extend(
             [
-                "-t",
-                "base",
                 "-c",
                 str(MERMAID_NAVY_CONFIG),
                 "--size",
@@ -451,10 +449,18 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = Fals
                 "2",
             ]
         )
-    commands = [
-        ["mmdc", *base_args],
-        ["npx", "-y", "@mermaid-js/mermaid-cli", *base_args],
+    mmdc_bin = shutil.which("mmdc")
+    local_bins = [
+        Path("/tmp/node_modules/.bin/mmdc"),
+        SCRIPT_DIR / "node_modules" / ".bin" / "mmdc",
     ]
+    commands: list[list[str]] = []
+    if mmdc_bin:
+        commands.append([mmdc_bin, *base_args])
+    for candidate in local_bins:
+        if candidate.is_file() and str(candidate) not in {c[0] for c in commands}:
+            commands.append([str(candidate), *base_args])
+    commands.append(["npx", "-y", "@mermaid-js/mermaid-cli", *base_args])
     for cmd in commands:
         try:
             subprocess.run(
@@ -462,7 +468,7 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = Fals
                 check=True,
                 capture_output=True,
                 text=True,
-                timeout=180,
+                timeout=90,
             )
             if out_path.is_file():
                 return True
@@ -483,6 +489,20 @@ def render_mermaid_blocks(
         return True
 
     DIAGRAM_DIR.mkdir(parents=True, exist_ok=True)
+    cache_dir = DIAGRAM_DIR / "_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    png_by_source: dict[str, Path] = {}
+    for old_mmd in DIAGRAM_DIR.glob("mermaid_*.mmd"):
+        old_png = old_mmd.with_suffix(".png")
+        if not (old_png.is_file() and old_png.stat().st_size > 400):
+            continue
+        src_text = old_mmd.read_text(encoding="utf-8")
+        digest = hashlib.sha1(src_text.encode("utf-8")).hexdigest()[:16]
+        cached_png = cache_dir / f"{digest}.png"
+        if not cached_png.is_file():
+            shutil.copy2(old_png, cached_png)
+        png_by_source[src_text] = cached_png
+
     failures = 0
     pieces: list[str] = []
     last = 0
@@ -499,10 +519,12 @@ def render_mermaid_blocks(
         mmd_file = DIAGRAM_DIR / f"{stem}.mmd"
         png_file = DIAGRAM_DIR / f"{stem}.png"
         mmd_body = body + "\n"
+        cached = png_by_source.get(mmd_body)
         unchanged = (
             mmd_file.is_file()
             and mmd_file.read_text(encoding="utf-8") == mmd_body
             and png_file.is_file()
+            and png_file.stat().st_size > 400
         )
         if not unchanged:
             mmd_file.write_text(mmd_body, encoding="utf-8")
@@ -513,8 +535,18 @@ def render_mermaid_blocks(
 
         if unchanged:
             rendered = True
+        elif cached is not None and cached.is_file():
+            if cached.resolve() != png_file.resolve():
+                shutil.copy2(cached, png_file)
+            rendered = True
+            png_by_source[mmd_body] = png_file
         else:
             rendered = run_mmdc(mmd_file, png_file, navy=is_sequence, bw=is_bw)
+            if rendered:
+                digest = hashlib.sha1(mmd_body.encode("utf-8")).hexdigest()[:16]
+                cached_png = cache_dir / f"{digest}.png"
+                shutil.copy2(png_file, cached_png)
+                png_by_source[mmd_body] = cached_png
         if not rendered:
             failures += 1
             if progress is not None:

@@ -520,6 +520,55 @@ Si la red abre una segunda región, el paquete regenera C4, residencia y SLO: no
 
 **Qué entregarías en su lugar.** El ejemplo A o el B: momento en cinco líneas, C4, tres escenarios, tres ADR con alternativa, SLO con rollback, riesgos, relato dual y checklist con hecho/faltante. El caso 4, si aplica, añade región, IVA y residencia. Esa entrega se puede discutir; el póster no.
 
+## Mapa de laboratorios del cuaderno
+
+Los quince laboratorios se pueden hacer en orden o saltar al que duele hoy. Cada uno pide los mismos tres ejemplos: **A** marketplace B2C (hilo del cuaderno), **B** otro dominio, **C** anti-ejemplo (qué no entregar). Si hiciste el C4 del Capítulo 1 sobre el marketplace, reutilízalo; no inventes un producto nuevo en cada capítulo.
+
+| Cap. | Laboratorio | Ejemplo A | Ejemplo B | Ejemplo C (no entregar) |
+|------|-------------|-----------|-----------|-------------------------|
+| 1 | C4 y mini-ADR | Marketplace B2C | Clínica de citas | PostgreSQL y Redis como actores de contexto |
+| 2 | Registro de ADRs | Caché, OIDC, cobro | Banca (identidad, ledger, canal) | ADR de “best practice microservicios” |
+| 3 | Mapa de contextos | Agregado Order y puertos | Clínica (agenda, factura) | Contexto `Core` que envía correo y calcula IVA |
+| 4 | Mapa de módulos | Extraer pagos | Billetera (ledger, KYC) | Servicio de repositorios SQL |
+| 5 | Checkout por eventos | Reserva antes de captura | Ticketing (asiento + PDF) | Agregado entero + doble escritura |
+| 6 | Mapa de APIs | Gateway, ACL, webhook | Telemedicina (HIS, BFF) | Gateway que calcula precios |
+| 7 | Mapa de datos | Dueños, TTL, restore | Banca (cuentas, scoring) | Una sola BD y dump nocturno |
+| 8 | Vista de despliegue | Digest, probes, PDB | SaaS B2B (control/data plane) | `:latest` y liveness al ERP |
+| 9 | Runtimes | Checkout en contenedor | Media (CDN + transcode) | Checkout en FaaS con VPC y ORM |
+| 10 | Presupuesto p95 y coste | Pico 11.11 | Salida a la venta de entradas | Cachear checkout por `userId` |
+| 11 | Capacidad de IA | Soporte con HITL | Seguros (pólizas, siniestros) | LLM que lista SKUs o reembolsa |
+| 12 | STRIDE del checkout | Tokenización, no PAN | Pasarela interna bancaria | PAN cifrado en Postgres |
+| 13 | Tres SLO y tablero | Cobro, p95, frescura | Telecom/recargas | 40 paneles y alerta de CPU |
+| 14 | Plan de modernización | Strangler de lecturas | Core bancario / créditos | Big-bang en seis meses |
+| 15 | Paquete de arquitectura | Recambios (crecimiento) | Telemedicina | PowerPoint de principios |
+
+Un paquete de cierre (este laboratorio) que no apunta a al menos tres filas de esa tabla con “hecho” es un resumen, no una adopción. Si cambias de dominio en el ejemplo B, no mezcles vocabulario del marketplace en las ADR: el lenguaje ubicuo del Capítulo 3 sigue mandando.
+
+El hilo A se lee como una sola historia: C4 → ADRs → contextos → módulos → eventos → APIs → datos → despliegue → runtimes → presupuesto → IA con límites → STRIDE → SLO → strangler → paquete. El hilo B demuestra que el método no es un catálogo de e-commerce. El hilo C evita copiar el anti-ejemplo “porque salía en el libro”.
+
+### Cómo recorrerlo en un trimestre
+
+No hace falta leer los quince capítulos en un fin de semana. Un ritmo útil para un equipo o un curso es **una semana, un laboratorio**, con el paquete del Capítulo 15 como entrega final. Las semanas 1–2 sientan vocabulario; 3–7 diseña el interior; 8–10 pone números; 11–14 cierra calidad y evolución.
+
+| Semana | Capítulos | Entrega de esa semana |
+|--------|-----------|------------------------|
+| 1 | 1 | C4 contexto/contenedores y tres escenarios de calidad |
+| 2 | 2–3 | Tres ADR y mapa de contextos (sin extraer servicios) |
+| 3 | 4 | Mapa de módulos y recorte sí/no |
+| 4 | 5–6 | Flujo de `placeOrder` y mapa de contratos |
+| 5 | 7 | Dueños de escritura, TTL y un ensayo de restore |
+| 6 | 8–9 | Vista de despliegue y clasificación de runtimes |
+| 7 | 10 | Presupuesto de p95 y techo de coste del pico |
+| 8 | 11 | Una capacidad de IA con HITL o un “no” documentado |
+| 9 | 12–13 | STRIDE del checkout y tres SLO con tablero |
+| 10 | 14–15 | Plan de dual-run y paquete (C4, ADR, SLO, riesgos, relato dual) |
+
+Si el tiempo aprieta, no recortes el laboratorio 1 ni el 15: sin contexto y sin paquete el resto es un índice. Recorta primero las semanas 8 y 6 si el producto no tiene IA ni clúster.
+
+Por rol, el recorte cambia: **producto** se queda con 1, 2, 10, 15 (escenarios, ADR, coste, relato); **desarrollo** con 3–7 (límites, eventos, APIs, datos); **operaciones** con 8–10 y 13 (despliegue, presupuesto, SLO); **seguridad** con 12 y el STRIDE del 15. Nadie necesita memorizar Kubernetes para decidir un recorte de pagos.
+
+Señal de que el paquete está vivo: cada trimestre se sustituye al menos una ADR, se revisa un SLO con dato real y se retira un flag o un adaptador que ya no hace falta. Si el wiki solo crece y nunca borra, el cuaderno se usó como plantilla y no como hábito. Vuelve al Capítulo 2 (estados de ADR) y al 14 (retiro del dual-run): el cierre no es un PDF, es el próximo incremento que puedes revertir.
+
 ## Glosario
 
 | Término | Definición breve |
