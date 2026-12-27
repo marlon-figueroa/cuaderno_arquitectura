@@ -109,6 +109,7 @@ El **registry** es el repositorio de artefactos (el equivalente a un *artifact r
 
 Desplegar por *digest* evita que alguien *pushee* otra imagen con la misma etiqueta. El *scan* de vulnerabilidades en el registry es táctica de seguridad ([Capítulo 12](capitulo_12.md)), no un extra opcional cuando hay pasarela y datos de compradores.
 
+<!-- figura: Registry y promoción de imágenes -->
 ```mermaid
 flowchart LR
   ci[Pipeline CI]
@@ -216,6 +217,7 @@ app.get("/health/ready", async (_req, res) => {
 
 El worker de la cola: *readiness* falso mientras no pueda consumir; no lo pongas detrás del mismo Service que el API síncrono.
 
+<!-- figura: Probes de listo, vivo y arranque -->
 ```mermaid
 flowchart TB
   ingress[Ingress TLS]
@@ -271,6 +273,7 @@ Requests demasiado altos desperdician nodo: el *scheduler* reserva 1 CPU por pod
 
 Colocación: no pongas el job de informes y el checkout en el mismo *pool* si el job no tiene limits. Un *taint* de nodos de “camino de dinero” es una táctica; la táctica mínima es limits en todo lo que comparte nodo con pagar.
 
+<!-- figura: Requests y limits: checkout frente a worker -->
 ```mermaid
 flowchart LR
   clusterNode[Nodo 4 vCPU]
@@ -303,6 +306,7 @@ flowchart LR
 | Un pod OOM y el vecino se degrada | Sin memory limits; QoS *BestEffort* | Requests/limits; checkout *Guaranteed* en memoria |
 | HPA sube réplicas y el p95 no baja | CPU throttling por limit bajo, o *ready* que tarda | Revisar limits y *startup*; el Capítulo 10 pide máximo de HPA y techo de origen |
 
+<!-- figura: Rollout con probes del checkout -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -353,6 +357,7 @@ También introduce: otra API, otra causa de latencia, certificados, políticas o
 
 Los reintentos en el mesh **sin** idempotencia duplican `POST /v1/orders` ([Capítulo 6](capitulo_06.md)). El mesh no entiende de *Idempotency-Key*. Igual que el Circuit Breaker del [Capítulo 1](capitulo_01.md), los *timeouts* y reintentos son tácticas: hay que acotarlas al contrato.
 
+<!-- figura: Service mesh opcional con sidecars -->
 ```mermaid
 flowchart LR
   bff[BFF]
@@ -391,6 +396,7 @@ El [Capítulo 1](capitulo_01.md) distinguió vistas de módulos, de componentes 
 - **Rolling update**: *maxUnavailable* / *maxSurge* y *PodDisruptionBudget* para no dejar el checkout en cero pods durante un *drain*.
 - **Canary**: una revisión recibe 5 % del tráfico; el mesh o el gateway cortan si el error rate sube.
 
+<!-- figura: Rolling update y canary -->
 ```mermaid
 %% bw
 %%{init: {'theme': 'base', 'themeVariables': {
@@ -482,6 +488,7 @@ La vista de despliegue falla cuando el YAML contradice el escenario de calidad: 
 | PostgreSQL en `emptyDir` | Al reprogramar el pod desaparecen pedidos | El registro se trató como proceso desechable | Base gestionada o PVC con backup y ensayo de restore (Capítulo 7) |
 | HPA sin máximo | Un *scraper* escala búsqueda a decenas de pods y dispara la factura | Elasticidad sin techo ni métrica de cola | Mínimo, máximo y métrica; precalentado 11.11 (Capítulo 10) |
 
+<!-- figura: Error: checkout detrás de Ingress sin probes -->
 ```mermaid
 flowchart LR
   ingress[Ingress]

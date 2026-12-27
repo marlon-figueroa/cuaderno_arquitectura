@@ -49,6 +49,7 @@ Por eso documentar **por qué** se eligió algo importa tanto como documentar **
 
 El estilo acota el espacio. La decisión elige dentro de ese espacio. La táctica implementa un atributo. Confundirlos produce debates del tipo “¿microservicios o Redis?” que no comparan alternativas del mismo nivel.
 
+<!-- figura: De contexto y fuerzas a una ADR -->
 ```mermaid
 flowchart LR
   contexto[Contexto y fuerzas]
@@ -105,6 +106,7 @@ Toda decisión tiene fecha de caducidad implícita. Pregunta:
 - ¿Podemos **revisarla** cuando el equipo crezca o el dominio se aclare?
 - ¿Qué señal nos dirá que ya no vale?
 
+<!-- figura: Fuerzas, restricciones y stakeholders -->
 ```mermaid
 flowchart TB
   fuerzas[Fuerzas del negocio]
@@ -164,6 +166,7 @@ ATAM completo es un workshop de días. Un ATAM ligero de 90 minutos basta para d
 3. Se recorren los escenarios H/H: ¿esta opción los cumple? ¿qué se degrada?
 4. Se registra el ADR con deudas aceptadas.
 
+<!-- figura: ATAM ligero: árbol de utilidad, opciones y escenarios -->
 ```mermaid
 flowchart LR
   arbol[Arbol de utilidad]
@@ -283,6 +286,7 @@ En CI esto se engancha como contract test o como suite de API: un caso sin `Auth
 
 **3. p95 del listado de catálogo.** El escenario del Capítulo 1 pide p95 menor que 400 ms con carga de rebajas. Como fitness function de CI no puedes reproducir 5 000 concurrentes en cada PR. Sí puedes: (a) un test de rendimiento corto en staging nocturno con un RPS acordado y umbral p95; (b) un test de arquitectura que falle si el listado lee el primario sin pasar por el puerto de caché cuando la clave existe; (c) un presupuesto de consultas: el listado no dispara N+1 a PostgreSQL por tarjeta. El umbral de p95 en el ensayo nocturno es la señal; el test de puerto es la red de seguridad diaria.
 
+<!-- figura: Fitness functions en el gate de CI -->
 ```mermaid
 flowchart LR
   adr[ADR aceptada]
@@ -328,6 +332,7 @@ Lo que falla: ADRs en un Drive que nadie busca y PRs que contradicen el texto.
 
 ### Estados y ciclo de vida
 
+<!-- figura: Ciclo de vida de una ADR -->
 ```mermaid
 stateDiagram-v2
   direction LR
@@ -442,6 +447,7 @@ Las ADRs de este capítulo se gobiernan o se vuelven teatro. En el hilo B2C —A
 
 El diagrama muestra la deriva típica de ADR-012: el listado puede leer Redis; el cobro no. Si checkout toma el precio de la caché, la decisión aceptada ya no está en pie.
 
+<!-- figura: Error: listado de catálogo tratando Redis como registro -->
 ```mermaid
 flowchart TB
   listado[Listado de catalogo]

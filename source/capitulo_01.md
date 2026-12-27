@@ -79,6 +79,7 @@ No hace falta documentar todo a la vez. Para un cuaderno o un proyecto pequeño,
 
 **Nivel 1 — Contexto**: el sistema como caja negra y sus actores externos.
 
+<!-- figura: C4 contexto: tienda, pasarela e inventario -->
 ```mermaid
 flowchart LR
   usuarioWeb[Usuario web]
@@ -92,6 +93,7 @@ flowchart LR
 
 **Nivel 2 — Contenedores**: aplicaciones o servicios desplegables dentro del sistema.
 
+<!-- figura: C4 contenedores: SPA, API, PostgreSQL y worker -->
 ```mermaid
 flowchart LR
   usuario[Usuario]
@@ -122,6 +124,7 @@ Tres componentes bastan para esa pregunta:
 
 Checkout **no** importa el modelo interno de catálogo. Pide un listing comprable por un puerto (`CatalogReader`). El cobro sale por `PaymentPort`. El stock, si entra en el flujo, sale por `StockPort` hacia el adaptador de inventario. Esos puertos son el puente con el Capítulo 3: el dominio queda en el centro; SQL, HTTP y la pasarela son adaptadores.
 
+<!-- figura: Componentes del checkout: Cart, Pricing y OrderWriter -->
 ```mermaid
 flowchart TB
   spa[SPA Web]
@@ -370,6 +373,7 @@ En llamadas remotas, fallos en cascada pueden tumbar todo el sistema. Un **circu
 | **Abierto** | Falla rápido sin saturar al dependiente |
 | **Semiabierto** | Prueba limitada de recuperación |
 
+<!-- figura: Estados del Circuit Breaker -->
 ```mermaid
 stateDiagram-v2
   direction LR
@@ -380,6 +384,7 @@ stateDiagram-v2
   Semiabierto --> Abierto: prueba fallida
 ```
 
+<!-- figura: Secuencia del Circuit Breaker -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -426,6 +431,7 @@ El C4, los escenarios y la mini-ADR de este capítulo se revisan juntos. En el h
 
 El diagrama siguiente muestra el error de zoom: Redis y PostgreSQL no son actores. La corrección sube el C4 al nivel 1 de negocio y deja los stores para contenedores.
 
+<!-- figura: Error de zoom: Redis y PostgreSQL en el C4 de contexto -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -527,6 +533,7 @@ Entrega sugerida: sección en este cuaderno, wiki del equipo o archivo `imagenes
 
 **Contexto C4**: un marketplace B2C con compradores, vendedores externos y equipo de soporte.
 
+<!-- figura: Laboratorio A: contexto del marketplace B2C -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -556,6 +563,7 @@ El dominio cambia; la plantilla no. Una clínica ambulatoria agenda citas, atien
 
 **C4 nivel 1 — contexto.** La plataforma es una caja. El paciente pide cita. Recepción confirma o reprograma. El médico registra el encuentro. El laboratorio recibe órdenes y devuelve resultados. La aseguradora recibe facturas. Ninguna base de datos aparece como actor.
 
+<!-- figura: Laboratorio B: contexto de la clínica de citas -->
 ```mermaid
 flowchart LR
   paciente[Paciente]

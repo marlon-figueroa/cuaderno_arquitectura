@@ -54,6 +54,7 @@ Ninguna capa basta sola. STRIDE dice *qué* proteger; el shift-left reduce defec
 
 ### Flujo a proteger: checkout del marketplace
 
+<!-- figura: Flujo a proteger: checkout del marketplace -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -108,6 +109,7 @@ Cada ítem es una mini-ADR de seguridad: identificador, dueño y evidencia. El C
 
 **Shift-left** adelanta comprobaciones al diseño y al pipeline. No sustituye el modelado de amenazas: un escáner no detecta “el total se calcula en el cliente”. Sí reduce defectos evidentes, dependencias con aviso público, secretos en git e imágenes sin procedencia.
 
+<!-- figura: Shift-left en la cadena de suministro -->
 ```mermaid
 flowchart LR
   diseno[Diseno y STRIDE]
@@ -264,6 +266,7 @@ El **mínimo tiempo** también cuenta: tokens de servicio de minutos, no de año
 
 **Zero trust** (NIST SP 800-207, a alto nivel): la red interna no es un recinto de confianza. Cada petición se autentica, se autoriza y se cifra, venga del SPA o de otro servicio. No es un producto único; es política en gateway, malla o librería común.
 
+<!-- figura: Zero trust entre SPA, gateway y servicios -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -355,6 +358,7 @@ Los principios de la tabla anterior se quedan en póster si no hay un **inventar
 2. **Copia con dueño y TTL.** Si búsqueda necesita el nombre comercial del vendedor, no necesita el email del comprador. Si marketing quiere un segmento, consume un evento `BuyerSegmentUpdated` sin dirección. Cada copia entra en el inventario o no se crea.
 3. **El borrado es transversal.** El derecho de supresión recorre perfil, búsqueda, logs aún vivos, *prompts* retenidos, copias de soporte y encargados (correo, pasarela) según contrato. El pedido fiscal se **anonimiza** en los campos que la ley permite conservar como asiento, no se finge un *DELETE* que deja el email en el backup eterno. Los backups tienen su propia retención; el inventario los nombra.
 
+<!-- figura: Inventario de datos personales y retención -->
 ```mermaid
 flowchart LR
   alta[Alta minima]
@@ -398,6 +402,7 @@ Los incidentes de checkout rara vez empiezan con un exploit de película. Empiez
 | Worker de correo con rol de administrador | Un job comprometido escribe precios o consulta Payments | Identidad de servicio copiada del monolito | Cuenta de workload con alcance mínimo; el worker no alcanza la pasarela |
 | `OrderPlaced` con dirección y token | Marketing y logs ven PII y dato de pago | El evento se usó como dump del pedido | Payload mínimo: ids, montos, estados; `shippingId`; token fuera del bus |
 
+<!-- figura: Error: worker de correo con rol de administrador -->
 ```mermaid
 flowchart LR
   spa[SPA]
@@ -502,6 +507,7 @@ Entrega sugerida: `imagenes/lab09-stride-checkout.md` con diagrama Mermaid, tabl
 
 **Contexto**: marketplace B2C con SPA, API Checkout, PostgreSQL de pedidos, cola de eventos y pasarela externa con campos hospedados (el comprador no teclea la tarjeta en el origen del marketplace).
 
+<!-- figura: Laboratorio A: checkout con campos hospedados -->
 ```mermaid
 %% bw
 %%{init: {'theme': 'base', 'themeVariables': {
@@ -553,6 +559,7 @@ Sustituye por tu flujo real. Si aún recibes el PAN en origen propio, documenta 
 
 **Contexto.** Banca minorista. El cliente ordena una transferencia desde la app. Sistemas propios: app, API de canales, motor de transferencias, core de cuentas, libro de movimientos. Un procesador externo liquida hacia otras entidades. Activos: sesión, IBAN origen y destino, importe, saldo, segundo factor, asiento en el ledger.
 
+<!-- figura: Laboratorio B: STRIDE de transferencias bancarias -->
 ```mermaid
 flowchart LR
   cliente[Cliente]

@@ -53,6 +53,7 @@ Confundir entrenamiento con inferencia es el equivalente a confundir “compilar
 
 En el marketplace, entrenar un ranker de búsqueda es un **job** (Capítulo 9: contenedor *batch* o clúster de entrenamiento). Servir ese ranker en el listado es **inferencia online**. Generar descripciones alternativas de un SKU cada noche es **inferencia batch**. Contestar “¿puedo devolver esta tostadora?” en el chat es **inferencia online** con RAG.
 
+<!-- figura: Entrenamiento, registro e inferencia -->
 ```mermaid
 flowchart LR
   corpus[Corpus gobernado]
@@ -99,6 +100,7 @@ Error clásico: LLM online en toda la búsqueda porque la demo impresiona. Un *e
 
 En el marketplace, RAG no es opcional si vas a responder sobre **hechos que cambian**: precio, stock, ventana de devolución, estado de envío. Esos hechos viven en PostgreSQL, en el WMS, en el CMS de políticas. El modelo, como mucho, formula y resume.
 
+<!-- figura: RAG: recuperar, aumentar y generar -->
 ```mermaid
 %%{init: {'theme': 'base', 'sequence': {'actorMargin': 170, 'messageMargin': 88, 'width': 200, 'diagramMarginX': 56, 'diagramMarginY': 28, 'noteMargin': 16, 'boxMargin': 14, 'useMaxWidth': false}}}%%
 sequenceDiagram
@@ -152,6 +154,7 @@ En soporte del marketplace, herramientas razonables:
 
 El catálogo es un **allowlist** revisado como API pública, acotado al comercio: catálogo, pedidos, ayuda y tickets. No se diseñan herramientas cuyo daño salga de ese dominio.
 
+<!-- figura: Agente con herramientas y humano en el bucle -->
 ```mermaid
 flowchart LR
   usuario[Usuario]
@@ -254,6 +257,7 @@ Los seis casos se ejecutan como tests: identidad A/B, índice con `policyVersion
 
 3. **Citas rotas.** Una cita está rota si (a) el identificador no existe en el índice publicado, (b) la `policyVersion` citada no es la vigente, (c) el fragmento no sostiene la frase (se cita §4 y se promete devolución), o (d) se cita un documento de visibilidad `agente` en el canal público. Tasa = respuestas con cita rota / respuestas que citan. Umbral didáctico: < 0,02 en pre-prod; cualquier cita de política v2 cuando v3 está publicada **falla el release**. La UI muestra el identificador; el log guarda `chunkId` y `policyVersion`.
 
+<!-- figura: Evaluación de RAG con casos adversos -->
 ```mermaid
 flowchart TD
   caso[Caso adverso]
@@ -354,6 +358,7 @@ Dos capacidades, sin dibujar un “cerebro”.
 
 **Soporte asistido.** Objetivo: el 40 % de “estado de pedido” y citar políticas, no sustituir disputas. Contenedores: canal, orquestador caliente (el cold start del primer turno suele ser inaceptable), retriever de ayuda, adaptadores a pedidos/tickets, cola HITL, traces hacia el Capítulo 13. El checkout **no** espera al agente: la automatización vive al lado del dinero, no encima.
 
+<!-- figura: Arquitectura de soporte asistido -->
 ```mermaid
 flowchart TB
   comprador[Comprador]
@@ -390,6 +395,7 @@ Los fallos de este capítulo rara vez nacen de “el modelo es malo”. Nacen de
 | Golden set solo de tracking feliz | El release pasa R1 y falla R2 o R3 | Se evaluó fluidez, no casos adversos | R1–R6 con recall@K, abstención y citas rotas |
 | Release parcial | Citas rotas el viernes: modelo nuevo, índice viejo | Prompt, índice, embeddings y allowlist viajan en tickets distintos | Tupla `support-agent 1.8`; rollback de la tupla completa |
 
+<!-- figura: Error: clasificador abierto sobre el catálogo -->
 ```mermaid
 flowchart TD
   consulta[Consulta del comprador]
@@ -525,6 +531,7 @@ Contenedores: widget → orquestador → API de pedidos, índice de ayuda y cola
 
 **Herramientas.** `getPolicy`, `searchPolicyClauses`, `createClaimDraft` (borrador, no pago), `proposeSettlement` (cola HITL), `escalateToAdjuster`. No existe `payClaim`.
 
+<!-- figura: Laboratorio B: siniestros, RAG de pólizas y HITL -->
 ```mermaid
 flowchart LR
   asegurado[Asegurado]

@@ -199,6 +199,7 @@ La SPA ramifica por `code`, no por el texto. `stock.insufficient` muestra las l�
 
 Idempotencia y códigos: el replay de un POST exitoso devuelve el mismo 201 (o 200) y el mismo cuerpo. El replay mientras el primero sigue en vuelo puede ser 409 `idempotency.in_progress` o esperar, pero se documenta. Un timeout de red **después** de capturar no autoriza a la SPA a crear otro pedido con otra clave: consulta `GET /v1/orders/{id}` o reintenta la misma clave. El Capítulo 5 ya lo dijo para el cobro; aquí es contrato HTTP.
 
+<!-- figura: POST /v1/orders: 4xx, 5xx y 409 -->
 ```mermaid
 flowchart TD
   postOrder[POST v1 orders]
@@ -240,6 +241,7 @@ gRPC encaja en llamadas **internas**, de baja latencia, con contrato cerrado: ch
 
 Trade-off: peor experiencia para partners (herramientas HTTP/JSON, *debugging* en el navegador) y más fricción en el API Gateway clásico. No expongas gRPC como API pública del marketplace salvo que el partner sea un sistema, no un equipo web.
 
+<!-- figura: Borde con BFF y checkout por gRPC -->
 ```mermaid
 %% bw
 %%{init: {'theme': 'base', 'themeVariables': {
@@ -337,6 +339,7 @@ El detalle de identidad, mTLS y secretos se profundiza en el [Capítulo 12](capi
 
 Un **BFF** es una API pensada para **un tipo de cliente**. El BFF web agrega listados, sesión y fragmentos de CMS. El BFF móvil recorta payloads y usa *push*. El BFF de partners no existe como “página”: es un producto de API con *scopes* y webhooks.
 
+<!-- figura: BFF por canal hacia el API Gateway -->
 ```mermaid
 %% bw
 %%{init: {'theme': 'base', 'themeVariables': {
@@ -406,6 +409,7 @@ Integrar es decidir **topología** y **tiempo**. Dos servicios que se llaman HTT
 
 ### Punto a punto frente a hub
 
+<!-- figura: Integración punto a punto frente a hub -->
 ```mermaid
 flowchart LR
   subgraph p2p [Punto a punto]
@@ -522,6 +526,7 @@ Cabeceras mínimas: `X-Event-Id` (idempotencia en el receptor), `X-Signature` (H
 
 El worker de webhooks es un consumidor más del hecho interno `OrderPaid` (outbox + inbox, Capítulo 5). El AsyncAPI no describe el log interno: describe el POST hacia fuera. Si el vendedor tarda 8 s, el timeout del worker es corto (p. ej. 3 s) y el reintento es asíncrono; checkout ya respondió 201 al comprador. Operación: métrica de entregas 2xx, tamaño de DLQ de hooks, y *replay* por `eventId` desde una herramienta de soporte. Sin esa herramienta, el partner llama por teléfono y alguien reenvía a mano el agregado entero.
 
+<!-- figura: Webhook order.paid al vendedor -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -545,6 +550,7 @@ El [Capítulo 1](capitulo_01.md) sitúa un **inventario legacy** fuera de la tie
 
 Una **anti-corruption layer (ACL)** es un adaptador que **traduce** modelos y no deja filtrar el lenguaje legacy hacia catálogo, checkout o la SPA. Es el patrón de DDD (Evans) aplicado a integración: el dominio permanece limpio; el legado permanece inevitable.
 
+<!-- figura: ACL hacia el inventario legado -->
 ```mermaid
 flowchart LR
   checkout[Checkout]
@@ -636,6 +642,7 @@ Los contratos del marketplace se rompen de formas repetibles. El síntoma aparec
 | Offset en el feed vivo | Páginas duplicadas o huecos cuando entran pedidos nuevos | `GET /v1/orders` del comprador usa `page=3` sobre un conjunto que cambia | Cursor opaco y `limit` máximo; offset solo en backoffice con rango de fechas |
 | SPA habla con el ERP | La ficha muestra códigos SAP; un timeout SOAP bloquea el clic | No hay ACL; el cliente conoce el legado | ACL única; la SPA ve `availableForSale`; HIS o ERP quedan detrás |
 
+<!-- figura: Error: SPA acoplada a varios servicios -->
 ```mermaid
 flowchart LR
   spa[SPA comprador]

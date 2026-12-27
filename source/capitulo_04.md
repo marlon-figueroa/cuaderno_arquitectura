@@ -177,6 +177,7 @@ Checkout no pregunta por `listing_media`. Notifications no conoce `Order`. Payme
 
 Reglas que se hacen cumplir en revisión y, mejor, en tests: **un solo módulo escribe** cada tabla; **prohibido FK** entre esquemas de distinto módulo (salvo `orders.listing_id` como identificador opaco); **transacciones** no cruzan módulos salvo un caso listado (`placeOrder` el día uno); **informes** multi-módulo van a un modelo de lectura, no a un JOIN en caliente desde la API pública.
 
+<!-- figura: Monolito modular: catálogo y checkout en un proceso -->
 ```mermaid
 flowchart TB
   api[API HTTP]
@@ -243,6 +244,7 @@ Extraer **pagos** porque el dominio de cobro, el secreto PCI y el ritmo de cambi
 
 Si dos servicios escriben la misma tabla `orders`, no tienes microservicios: tienes una base compartida con latencia. Cada servicio publica **hechos** (eventos, Capítulo 5) o **APIs de lectura** (Capítulo 6). Las réplicas y los modelos de consulta se construyen aguas abajo. El checkout dueño de `orders` no deja que envíos haga `UPDATE orders SET status`. Envíos escribe `shipments` y emite `ShipmentDispatched`; checkout, si necesita el estado, lo proyecta.
 
+<!-- figura: Servicios con datos propios -->
 ```mermaid
 flowchart LR
   checkoutSvc[Servicio pedidos]
@@ -296,6 +298,7 @@ El daño no es estético. Cada repo añade pipeline, secretos, versión de API y
 4. Donde el límite de datos ya se cumple, puedes **reagrupar** repos hacia el monolito modular: un artefacto, módulos con dientes. Reagrupar no es un fracaso; es alinear despliegue y organización.
 5. Solo cuando un contexto tenga dueño, datos propios y un dolor de la sección 7, extrae **ese** servicio. El dual-run de la sección siguiente asume que ese trabajo previo existe.
 
+<!-- figura: Conway invertido: muchos repos y un backlog -->
 ```mermaid
 flowchart TB
   standup[Un stand up]
@@ -374,6 +377,7 @@ Un orden defendible, no único:
 
 No extraigas primero el adaptador de inventario **como sistema de registro**. Sigue siendo un anti-corruption layer hacia el legado. El Capítulo 14 hablará de sustituir ese maestro; aquí solo recortas lo que **tú** posees.
 
+<!-- figura: Recorte de un módulo del monolito -->
 ```mermaid
 flowchart LR
   mono[Monolito modular]
@@ -408,6 +412,7 @@ Toma como hilo el módulo de **pagos** del marketplace. El puerto `chargeOrder(o
 
 **Paso 3 — Dual-run del cliente, no doble dueño de escritura.** El **cliente** de pagos (el adaptador dentro de checkout) puede llamar un tiempo al módulo in-process y, en sombra, al servicio nuevo, comparando `PaymentResult`. Eso es dual-run de **lectura o de ensayo**. La **escritura** de `payment_attempts` tiene un solo dueño en cada instante: o el módulo o el servicio, nunca los dos aceptando `chargeOrder` de producción. Doble escritura de dinero es un incidente, no una técnica de migración.
 
+<!-- figura: Dual-run al extraer pagos -->
 ```mermaid
 flowchart LR
   checkout[Checkout cliente]
@@ -465,6 +470,7 @@ El espectro de este capítulo se elige con escenario y con límite de dominio (C
 
 El diagrama muestra el error de recorte: pagos ya es proceso, pero checkout todavía lee `payment_attempts`. Eso no es un servicio; es un JOIN con latencia.
 
+<!-- figura: Error: checkout leyendo la base de pagos -->
 ```mermaid
 flowchart LR
   checkoutMod[Modulo checkout]
@@ -559,6 +565,7 @@ Entrega sugerida: `imagenes/lab03-modulos.md` con el mapa Mermaid, la tabla de d
 
 **Recorte:** extraer **pagos** en el siguiente trimestre (PCI, timeouts de pasarela, on-call distinto). No extraer catálogo (el escenario de rebajas se ataca con caché y esquema propio). No extraer inventario (no somos sistema de registro).
 
+<!-- figura: Laboratorio A: contenedores del monolito -->
 ```mermaid
 flowchart TB
   spa[SPA Web]

@@ -102,6 +102,7 @@ Tres fallos típicos: un job de conciliación pisa `Pagado` con `Pendiente`; un 
 
 `stock_snapshots` merece una frase extra. El Capítulo 4 lo marcó como caché local: el adaptador **escribe** la foto, pero **no es dueño de las existencias**. Si el snapshot dice 3 y el ERP dice 0, gana el ERP. Checkout reserva contra el legado (con timeout y breaker del Capítulo 1), no contra la foto. La foto sirve para no martillear SOAP en cada tarjeta de catálogo.
 
+<!-- figura: Tablas del marketplace y su dueño de escritura -->
 ```mermaid
 flowchart TB
   catalogo[Catalogo]
@@ -289,6 +290,7 @@ Lectores que debes listar **antes** del ALTER:
 
 Un lector “roto” no siempre es un 500. A veces es un precio `null` pintado como 0 €. El contract test del Capítulo 6 aplica también a esquemas internos: el proyector falla el build si `price.cents` desaparece del evento `ListingPublished`.
 
+<!-- figura: Expand/contract de un esquema -->
 ```mermaid
 flowchart TD
   expand[Expand: columna nullable]
@@ -371,6 +373,7 @@ Reglas:
 4. Checkout no consulta el índice para decidir el precio.
 5. Si el índice va atrasado, la ficha por `listingId` sigue saliendo del registro o de Redis.
 
+<!-- figura: El índice de búsqueda como proyección -->
 ```mermaid
 flowchart LR
   listings[(listings)]
@@ -565,6 +568,7 @@ Si la búsqueda muestra un anuncio oculto durante 20 s, la ficha por id debe pod
 
 Sin outbox, el proyector a veces ve el listing nuevo y a veces no. Con outbox, el proyector ve el hecho **si** el listing se confirmó. El inbox cierra el otro extremo: el hecho puede llegar dos veces. Persistencia completa del flujo de lectura = registro del dueño + outbox + transporte + inbox + proyección + TTL si hay caché delante.
 
+<!-- figura: Outbox del catálogo hacia el proyector -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -659,6 +663,7 @@ El mapa de datos se invalida cuando un atajo de implementación pisa dueños, fr
 | JOIN de checkout a `listings` | Un cambio de esquema de catálogo tumba el pago | El pedido no guarda snapshot de línea; acopla dos dueños | `listing_id` opaco más precio y título en `order_lines` |
 | Restore de `orders` sin pagos | Pedidos pagados sin `payment_attempts`, o al revés | La unidad de restore se dibujó como “la tabla de pedidos” | Restaurar juntos `orders`, líneas, attempts y outboxes del mismo corte |
 
+<!-- figura: Error: JOIN de checkout a listings -->
 ```mermaid
 flowchart TB
   catalogo[Catalogo]

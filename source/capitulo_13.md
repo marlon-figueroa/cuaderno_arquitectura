@@ -73,6 +73,7 @@ Muestreo: en desarrollo, 100 %. En producción, muestreo **head** o **tail** seg
 
 El comprador no vive en un solo proceso. La misma compra cruza navegador, gateway, Checkout, Circuit Breaker, pasarela, bus de eventos y worker de correo. **Correlación** es el acuerdo de que todas esas piezas llevan el mismo `traceId` (técnico) y, cuando ya existe, el mismo `orderId` (negocio).
 
+<!-- figura: Correlación de peticiones en el checkout -->
 ```mermaid
 flowchart LR
   spa[SPA]
@@ -105,6 +106,7 @@ Diseño mínimo del puente:
 5. Idempotencia: el segundo webhook con el mismo `providerRef` y el mismo estado no vuelve a marcar pagado ni a publicar `OrderPaid`. Se cuenta `payment_callback_duplicate_total`. En al-menos-una-vez (Capítulo 5), el duplicado es esperado; el doble cobro no lo es.
 6. Si el checkout hizo timeout y dejó `payment_pending`, el webhook es quien cierra el SLI de **confirmar cobro**. El SLI de **aceptar pedido** ya se midió en el POST. Partir los dos SLI evita contar el timeout como éxito y el webhook como un segundo checkout.
 
+<!-- figura: Correlación del webhook de pago -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -191,6 +193,7 @@ Si el span de pasarela se lleva 700 ms, el SLO de 800 ms ya no es un problema de
 
 ### Presupuesto de error y política
 
+<!-- figura: SLI, SLO y presupuesto de error -->
 ```mermaid
 flowchart TB
   sli[SLI medido]
@@ -259,6 +262,7 @@ Catálogo en caché, cobro no. Búsqueda lenta, checkout intacto. Cada degradaci
 
 **Calidad continua** significa que cada cambio demuestra, de forma automática y repetible, que no empeora los contratos ni los SLO que importan. No es “más tests unitarios” en abstracto: es una cadena de evidencias alineada con el checkout.
 
+<!-- figura: Gates de calidad hacia producción -->
 ```mermaid
 flowchart LR
   commit[Commit]
@@ -429,6 +433,7 @@ Un checkout distribuido se diagnostica mal cuando las señales existen y no se p
 | `userId` como etiqueta de métrica | El backend de series revienta; PII en el TSDB | Se confundió log con métrica | Baja cardinalidad en métricas; `orderId` en log y traza |
 | Canary sin SLI por versión | Se promueve un release que duplica errores | El flag no dimensiona el ratio de checkout | Comparar SLI canary vs estable; rollback por presupuesto, no por opinión |
 
+<!-- figura: Error: trazas rotas en el puente de pago -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -541,6 +546,7 @@ Entrega sugerida: `imagenes/lab10-slo-tablero.md` con tabla de SLO, política de
 
 **SLO 3 — frescura**: 99 % de pedidos `paid` emiten correo de confirmación en < 2 min; lag del consumidor < 30 s en p95.
 
+<!-- figura: Laboratorio A: correlación del checkout -->
 ```mermaid
 sequenceDiagram
   autonumber

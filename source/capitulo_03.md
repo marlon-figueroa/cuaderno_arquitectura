@@ -56,6 +56,7 @@ El Capítulo 2 pidió distinguir implementación de decisión arquitectónica. E
 
 Una mini-ADR de límite, en este capítulo, decide el lenguaje, las invariantes y el contrato. El Capítulo 4 usará esa ADR para hablar de despliegue. Crear el repositorio `payments-svc` y después preguntarse qué es un cobro congela un límite que el dominio aún no ha ganado.
 
+<!-- figura: Comisión atravesando capas del módulo -->
 ```mermaid
 flowchart TB
   cambio[Cambio de comision]
@@ -221,6 +222,7 @@ Eso tiene consecuencias de modelado:
 - Un snapshot local de disponibilidad sirve para la ficha de catálogo y para no llamar al legado en cada búsqueda. No sirve para confirmar una venta en rebajas.
 - Si la reserva caduca, el pedido no “tiene stock” aunque la fila local siga diciendo 1. La caducidad es un hecho del inventario.
 
+<!-- figura: Agregado de pedido: Cart, Order y PaymentAttempt -->
 ```mermaid
 flowchart LR
   carrito[Cart]
@@ -381,6 +383,7 @@ La pasarela tiene su modelo: `PaymentIntent`, `charge`, códigos de decline. Ser
 
 ### Mapa en Mermaid
 
+<!-- figura: Mapa de contextos del marketplace -->
 ```mermaid
 flowchart TB
   vendedor[Vendedor]
@@ -517,6 +520,7 @@ El mapa, el glosario y el agregado `Order` se perforan en el día a día aunque 
 
 El diagrama muestra la corrección del primer error: tres hechos, tres dueños. Un `UPDATE` que ponga `paid = true` y `stock = stock - 1` borra esas flechas.
 
+<!-- figura: Error: checkout acoplado al inventario -->
 ```mermaid
 flowchart LR
   checkoutCtx[Checkout]
@@ -632,6 +636,7 @@ El mismo criterio aplica al shared kernel. `Money` puede discutirse. `Status` gl
 
 **Mapa:**
 
+<!-- figura: Laboratorio A: mapa de contextos -->
 ```mermaid
 flowchart LR
   catalogo[Catalogo]

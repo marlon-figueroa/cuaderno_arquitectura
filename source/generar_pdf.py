@@ -54,6 +54,99 @@ BUILD_DIR = SCRIPT_DIR / "build"
 DIAGRAM_DIR = BUILD_DIR / "diagramas"
 MASTER_MD = BUILD_DIR / "maestro.md"
 MERMAID_BLOCK_RE = re.compile(r"```mermaid\n(.*?)```", re.DOTALL)
+FIGURA_HINT_RE = re.compile(
+    r"<!--\s*figura:\s*(.+?)\s*-->\s*$",
+    re.IGNORECASE,
+)
+CAPTION_IN_BODY_RE = re.compile(r"%%\s*caption:\s*(.+)", re.IGNORECASE)
+HEADING_RE = re.compile(r"^#{2,4} +(.+)$", re.MULTILINE)
+NODE_LABEL_RE = re.compile(
+    r'(?:\[|\(\[|\(\()["\']?([^\]"\'|\n]{2,60})["\']?(?:\]|\)\])'
+)
+PARTICIPANT_RE = re.compile(
+    r"participant\s+\S+\s+as\s+(.+)$",
+    re.MULTILINE | re.IGNORECASE,
+)
+SUBGRAPH_RE = re.compile(
+    r"subgraph\s+\S+\s+\[([^\]]+)\]",
+    re.IGNORECASE,
+)
+
+
+def sanitize_caption(text: str) -> str:
+    caption = re.sub(r"\s+", " ", text).strip(" .")
+    caption = caption.replace("]", ")")
+    caption = caption.replace("`", "")
+    caption = re.sub(r"^#+\s*", "", caption)
+    caption = re.sub(r"^\d+\.\s+", "", caption)
+    return caption[:140]
+
+
+def caption_from_heading(preceding: str) -> str:
+    heads = HEADING_RE.findall(preceding)
+    if not heads:
+        return ""
+    heading = sanitize_caption(heads[-1])
+    heading = re.sub(
+        r"^Ejemplo [ABC]\s*[—–-]*\s*",
+        "",
+        heading,
+        flags=re.IGNORECASE,
+    )
+    return heading.strip(" :.—-")
+
+
+def caption_from_body(body: str) -> str:
+    in_body = CAPTION_IN_BODY_RE.search(body)
+    if in_body:
+        return sanitize_caption(in_body.group(1))
+    if "stateDiagram" in body:
+        kind = "Estados"
+    elif "sequenceDiagram" in body:
+        kind = "Secuencia"
+    else:
+        kind = ""
+    subgraphs = [sanitize_caption(s) for s in SUBGRAPH_RE.findall(body)]
+    if subgraphs:
+        joined = ", ".join(subgraphs[:3])
+        return f"{kind}: {joined}".strip(": ") if kind else joined
+    participants = [sanitize_caption(p) for p in PARTICIPANT_RE.findall(body)]
+    if participants:
+        joined = ", ".join(participants[:4])
+        return f"Secuencia: {joined}" if kind == "Secuencia" else joined
+    labels: list[str] = []
+    for raw in NODE_LABEL_RE.findall(body):
+        label = sanitize_caption(raw)
+        if (
+            label
+            and label not in labels
+            and not label.startswith("%")
+            and "themeVariables" not in label
+        ):
+            labels.append(label)
+        if len(labels) >= 3:
+            break
+    if labels:
+        joined = ", ".join(labels)
+        return f"{kind}: {joined}".strip(": ") if kind else joined
+    return ""
+
+
+def take_figura_caption(preceding: str, body: str, index: int) -> tuple[str, str]:
+    """Pie de figura descriptivo; consume `<!-- figura: ... -->` si existe."""
+    hint = FIGURA_HINT_RE.search(preceding.rstrip())
+    if hint:
+        caption = sanitize_caption(hint.group(1))
+        preceding = preceding[: hint.start()].rstrip() + "\n\n"
+        if caption:
+            return caption, preceding
+    from_body = caption_from_body(body)
+    if from_body:
+        return from_body, preceding
+    heading = caption_from_heading(preceding)
+    if heading:
+        return heading, preceding
+    return f"Arquitectura del sistema ({index})", preceding
 
 LATEX_PACKAGES_HINT = (
     "collection-langspanish polyglossia fontspec xcolor hyperref bookmark "
@@ -509,8 +602,10 @@ def render_mermaid_blocks(
     total = len(matches)
 
     for index, match in enumerate(matches, start=1):
-        pieces.append(text[last:match.start()])
+        preceding = text[last:match.start()]
         body = match.group(1).strip()
+        caption, preceding = take_figura_caption(preceding, body, index)
+        pieces.append(preceding)
         is_bw = "%% bw" in body
         is_sequence = "sequenceDiagram" in body
         if is_sequence and not is_bw and "%%{init:" not in body:
@@ -561,7 +656,7 @@ def render_mermaid_blocks(
                 rel = png_file.as_posix()
             pieces.append(
                 "\n```{=latex}\n\\par\\penalty-200\n```\n"
-                f"![{f'Diagrama {index}'}]({rel})\n"
+                f"![{caption}]({rel})\n"
             )
         last = match.end()
 

@@ -30,6 +30,7 @@ En el marketplace B2C del Capítulo 1 el comprador pulsa “Pagar”. Tres pregu
 | ¿El otro sistema puede estar caído? | Debes fallar o degradar en la misma petición | Puedes diferir (envío, ranking, comisión) |
 | ¿Acoplamiento temporal? | Checkout no puede continuar sin stock reservado | Catálogo no debe bloquearse porque el worker de mails esté lento |
 
+<!-- figura: Checkout síncrono con la pasarela -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -148,6 +149,7 @@ data:
 | Quitar `sellerIds` | No | Comisión y envío multi-vendedor se rompen | Nueva versión mayor o no quitar |
 | Meter el agregado `Order` entero | Acopla el esquema interno | Cualquier ALTER de checkout es un *breaking change* | Payload mínimo (sección 2) |
 
+<!-- figura: Versionado aditivo de OrderPaid -->
 ```mermaid
 flowchart LR
   prodV11[Productor OrderPaid v1.1]
@@ -189,6 +191,7 @@ Un **log** (el modelo de Kafka y similares) persiste la secuencia. Cada consumid
 
 No necesitas un log el día uno del monolito modular. Un outbox a una cola durable ya desacopla SMTP. El log aparece cuando **varios consumidores** deben leer la misma historia y **reconstruir** estado. Elegir Kafka “por si acaso” es el YAGNI del Capítulo 1 aplicado a infraestructura.
 
+<!-- figura: Elegir cola pub/sub o log -->
 ```mermaid
 flowchart TD
   q{Varios consumidores deben reconstruir la misma historia?}
@@ -228,6 +231,7 @@ Abadi: si hay **Partición**, ¿A o C? **Else** (sin partición), ¿**Latencia**
 
 ### El pedido como máquina de estados, no como fila mágica
 
+<!-- figura: Máquina de estados del pedido -->
 ```mermaid
 stateDiagram-v2
   direction LR
@@ -297,6 +301,7 @@ Checkout escribe `orders` y publica `OrderPaid` en el broker en dos I/O. Si el p
 2. Un publicador lee el outbox, publica, marca enviado.
 3. El publicador es idempotente (la misma fila no se publica como dos hechos distintos; el consumidor sigue siendo idempotente).
 
+<!-- figura: Doble escritura sin outbox -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -362,6 +367,7 @@ COMMIT;
 
 La unicidad es por `eventId`. Dos `OrderPaid` distintos del mismo pedido no deberían existir; si el productor reemite con otro `eventId` y la misma `idempotencyKey` de negocio, el unique de `order_id` sigue siendo la red de seguridad. El inbox cubre el duplicado **del mismo hecho** y los efectos sin unique natural (enviar un PDF, incrementar un contador de comisión). El Capítulo 7 reutiliza esta tabla en el proyector de búsqueda: inbox + upsert por versión del dueño.
 
+<!-- figura: Outbox e inbox entre checkout y consumidores -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -431,6 +437,7 @@ Una **saga** es una secuencia de transacciones locales con **compensaciones**, n
 \clearpage
 ```
 
+<!-- figura: Saga de cobro y reserva -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -559,6 +566,7 @@ Los patrones de este capítulo fallan en producción cuando el conector miente: 
 
 El diagrama muestra la corrección del primer error: el pedido y el outbox se confirman juntos; envíos solo crea el manifiesto si el inbox no había visto ese `eventId`.
 
+<!-- figura: Error: pago sin outbox -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -677,6 +685,7 @@ Entrega sugerida: `imagenes/lab05-checkout-eventos.md` con YAML v1 y v1.1, merma
 
 **Saga (orquestación corta):** si el cobro OK y luego `commitReservation` falla, comando `RefundPayment` (compensación) y estado `ReembolsoPendiente`. No se programa envío. Correo de “no pudimos completar” sale del outbox, no del request.
 
+<!-- figura: Laboratorio A: saga del checkout -->
 ```mermaid
 sequenceDiagram
   autonumber

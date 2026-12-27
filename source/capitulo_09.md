@@ -49,6 +49,7 @@ Una función FaaS es un proceso efímero con un contrato estrecho: un evento ent
 
 ### Ciclo de vida de una invocación
 
+<!-- figura: Ciclo de vida de una invocación FaaS -->
 ```mermaid
 stateDiagram-v2
   direction LR
@@ -111,6 +112,7 @@ La **ficha** ilustra el caso desfavorable. El Capítulo 10 parte un p95 de lista
 5. ***Provisioned concurrency***. Reservar N instancias calientes para el webhook en 11.11. El coste se parece a una réplica parcial; el Capítulo 10 la compara con un Deployment 24/7.
 6. **Sacar el camino síncrono**. Si el p99 de ficha o checkout incluye arranque, el runtime es un proceso largo (Capítulo 8).
 
+<!-- figura: Cold start: webhook frente a ficha -->
 ```mermaid
 flowchart LR
   evento[Evento o peticion]
@@ -174,6 +176,7 @@ El **borde** es un conjunto de puntos de presencia (PoP) cercanos al comprador. 
 
 La motivación es física. Un RTT de Ciudad de México a una región en Virginia puede ser 40–80 ms; a un PoP metropolitano, unos pocos milisegundos. Si el catálogo renderiza 12 recursos y 4 API, esos RTT se multiplican. El CDN recorta **latencia de red y de origen**; las funciones en el borde recortan **viajes de ida y vuelta de lógica que no necesita el origen**.
 
+<!-- figura: CDN, borde y origen regional -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -217,6 +220,7 @@ Cuando el marketplace tiene un equipo, “abrir un ticket a infra” es molesto.
 
 No es un portal con logos. Es un **conjunto de golden paths**: plantillas, pipelines, runtimes, cuentas y políticas que ya cumplen lo mínimo de seguridad, observabilidad y coste. El desarrollador elige “API HTTP en contenedor”, “función de evento” o “job de lote” y obtiene un repositorio, CI, identidad, *dashboards* y un entorno de *preview*.
 
+<!-- figura: Catálogo de golden paths del IDP -->
 ```mermaid
 flowchart TD
   dev[Desarrollador]
@@ -309,6 +313,7 @@ Tres reglas cierran la plantilla. **Excepción = ADR** (Capítulo 2). El *pipeli
 
 Si el trabajo no cabe —proceso largo, *websocket*, ORM pesado, p99 de clic—, el camino es `http-service` o `batch-job` en contenedor (Capítulo 8).
 
+<!-- figura: Golden path event-function -->
 ```mermaid
 flowchart TD
   pedido[Equipo pide runtime]
@@ -396,6 +401,7 @@ Serverless se rompe cuando el runtime se elige por moda y no por forma de carga,
 | Ficha HTML en función regional | Cada GET paga cold start; el origen sirve HTML cacheable | Se ignoró el borde y el TTL | CDN / edge con TTL; precio promocional puede ir atrasado; stock de cobro no se cachea |
 | Función de 40 minutos | Timeout, reintentos caros y payload enorme | Un *batch* de comisiones o un vídeo se metió en FaaS | Job en contenedor; el evento lleva referencia al objeto, no el blob |
 
+<!-- figura: Error: ficha HTML servida como función regional -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -522,6 +528,7 @@ Entrega sugerida: tabla en el cuaderno más un diagrama Mermaid de zonas (borde 
 | Banner geo | Edge | Variación grosera (pais), no `userId` en la *cache key* |
 | Comisiones nocturnas | Contenedor *batch* | 70 minutos de cruce contable; no cabe en timeout FaaS |
 
+<!-- figura: Laboratorio A: borde, región y origen -->
 ```mermaid
 flowchart LR
   subgraph borde [Borde]
@@ -580,6 +587,7 @@ costMetric: gbSecondsPerMonth
 | Progreso del alumno y pago del curso | Contenedor | Estado, p99, consistencia de matrícula |
 | Webhook de la pasarela de matrícula | FaaS | Igual que el marketplace: idempotente, DLQ |
 
+<!-- figura: Laboratorio B: miniaturas, CDN y transcodificación -->
 ```mermaid
 flowchart LR
   autor[Autor]

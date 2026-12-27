@@ -106,6 +106,7 @@ El cuarto escenario es un **scraper**, un agregador de precios, *credential stuf
 
 Controles: cuota por IP, API key y sesión en el *gateway* ([Capítulo 6](capitulo_06.md)); WAF en el borde ([Capítulo 9](capitulo_09.md)); caché de listados sin `userId`; **máximo** de HPA; checkout en otro Deployment y otro *pool* que la búsqueda pública.
 
+<!-- figura: Carga enemiga y caminos de catálogo -->
 ```mermaid
 flowchart TB
   trafico[Trafico entrante]
@@ -193,6 +194,7 @@ Si el enriquecimiento de precio llama al motor en cada *hit* sin caché, 80 ms s
 
 ### Serie, paralelo y amplificación de cola
 
+<!-- figura: Checkout en serie, paralelo y cola -->
 ```mermaid
 flowchart LR
   spa[SPA checkout]
@@ -327,6 +329,7 @@ Una réplica (PostgreSQL *replica*, índice secundario, proyección) sirve consu
 
 Precomputar materializa ranking de home, relacionados, facetas o tipo de cambio. El clic lee una vista barata; el trabajo caro ocurre en *batch* o por evento. Encaja cuando la frescura se mide en minutos y la lectura es masiva: el 11.11, la home precomputada en CDN puede ser la diferencia entre 8 y 20 réplicas de catálogo. El precio final del checkout se recalcula con reglas vigentes y cupón.
 
+<!-- figura: Precomputar, caché o réplica -->
 ```mermaid
 flowchart TB
   pregunta[Que frescura exige el camino]
@@ -470,6 +473,7 @@ Techos duros: máximo de réplicas, cuota de pasarela y de FaaS, `max_connection
 
 La degradación es una **escalera** que recorta catálogo y protege el cobro.
 
+<!-- figura: Escalera de degradación: catálogo sí, cobro no -->
 ```mermaid
 flowchart TB
   sano[Regimen sano]
@@ -542,6 +546,7 @@ La capacidad se pierde en atajos que “mejoran” un número y rompen el escena
 | Dimensionar con el martes medio | El 11.11 no cabe; el HPA llega tarde | Un solo escenario normal; sin precalentado | Cuatro cargas; mínimos de campaña subidos en T−1 |
 | Logs *debug* por SKU | Observabilidad supera al cómputo; p95 sube por I/O | Cada ítem del listado escribe una línea | Muestreo, retención corta en pico, sin `userId` como etiqueta |
 
+<!-- figura: Error: scraper que dispara el HPA de búsqueda -->
 ```mermaid
 flowchart TB
   scraper[Scraper catalogo]

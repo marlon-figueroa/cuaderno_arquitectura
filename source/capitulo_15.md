@@ -23,6 +23,7 @@ Los catorce capítulos anteriores no son una escalera hacia microservicios con a
 
 El error habitual es copiar el diagrama de una conferencia. El movimiento correcto es el inverso: **partir del contexto** y luego abrir el catálogo. Los casos 1 a 3 son el **mismo** marketplace B2C en tres momentos: las ADR se **sustituyen**, no se acumulan como verdad eterna. El caso 4 abre un segundo país: el paquete se regenera, no se clona.
 
+<!-- figura: Del mapa al caso: tres momentos del marketplace -->
 ```mermaid
 flowchart LR
   mvp[Caso 1 MVP]
@@ -64,6 +65,7 @@ Quien ya hizo los laboratorios anteriores puede reutilizarlos: el C4 y la mini-A
 
 **Monolito modular**: API, SPA, PostgreSQL, worker de correos. Módulos `catalog`, `checkout`, `identity`, `stock` (puerto al legado). El Capítulo 4 dice cuándo extraer un servicio; aquí **no duele**: un pipeline, un pager, un modelo que aún se mueve. YAGNI (Capítulo 1): un *outbox* local basta, no un bus.
 
+<!-- figura: C4 del marketplace en el cierre -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -110,6 +112,7 @@ AuthN de compradores, secretos de pasarela fuera del repo, SPA sin acceso al leg
 
 Se extrae lo que cambia por **otra razón** y tiene contrato estable: lecturas de catálogo (índice, caché, evento `ProductPublished`, Capítulo 5); un **gateway** o BFF (Capítulo 6) para vendedores; el worker si aún comparte CPU con el cobro. No se extrae checkout “por simetría” ni se parten cinco bases el mismo trimestre (Capítulos 4, 7 y 14). El strangler cubre **listado y búsqueda**, no la reserva.
 
+<!-- figura: Extracción selectiva en crecimiento -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -180,6 +183,7 @@ El caso **depende** del Capítulo 14: sin facade, el asistente inventa stock o s
 
 Deuda nueva: corpus sin dueño, prompts en un wiki, tokens sin presupuesto, pausar el strangler “porque ahora hay IA”. El Capítulo 2 debe impedir que el hype cancele el retiro del SOAP.
 
+<!-- figura: IA de soporte al lado del cobro -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -207,6 +211,7 @@ flowchart LR
 
 No se clona el monolito “y ya”. Tampoco se parte en microservicios por país el día uno (Capítulo 4). El recorte habitual: **catálogo y checkout locales** (o un despliegue por región con el mismo artefacto), identidad que no mezcle sesiones, y un plano de control mínimo (catálogo maestro de vendedores globales si existen). El ERP de cada país, si lo hay, sigue siendo sistema externo (Capítulo 14).
 
+<!-- figura: Segundo país: borde, IVA y datos -->
 ```mermaid
 flowchart LR
   comprador[Comprador pais B]
@@ -310,6 +315,7 @@ La misma ADR tiene dos audiencias. Mezclarlas en una diapositiva de “arquitect
 
 **Operaciones (diez minutos):** (1) C4 de contenedores — qué nace, qué puerto, qué muere; (2) SLI/SLO y error budget (Capítulo 13); (3) rollback (flag, DNS, gateway; si no hay, es big-bang); (4) dual-run (divergencias, duración, coste); (5) secretos e identidades (Capítulo 12); (6) runbook y bus factor a las 3:00.
 
+<!-- figura: Presentar la decisión a negocio y a operaciones -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -359,6 +365,7 @@ El cierre de este cuaderno de **15 capítulos** falla de formas reconocibles: un
 | Relato único a negocio y a ops | Producto oye PodDisruptionBudget; ops oye conversión | Se mezclaron las dos audiencias de la sección 7 | Relato dual: opciones y coste de espera; SLO, rollback, dual-run |
 | LLM o segundo país como flag | “Checkout inteligente” o “misma SPA con idioma” | Se saltó el mapa: 11–13 y 7–10 / 12 | Caso 3: hechos por `StockPort`; caso 4: región, IVA, residencia, SLO por país |
 
+<!-- figura: Paquete mínimo: C4, ADR y SLO -->
 ```mermaid
 flowchart TD
   momento[Momento del caso]

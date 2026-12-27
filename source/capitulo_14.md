@@ -109,6 +109,7 @@ Una nota 1–5 por dimensión es un **mapa**, no un ranking. Se moderniza lo de 
 
 **C4 contexto:** el marketplace consulta y a veces reserva; el ERP sigue maestro; compradores y vendedores no hablan con el legado. **C4 contenedores:** el cliente suele estar embebido en la API; el primer movimiento casi nunca es “un microservicio de stock”, sino **un puerto** (Capítulo 1) y, si hace falta, un *facade* con timeout, reintentos y métricas (Capítulos 4 y 10).
 
+<!-- figura: Inventario del legado de stock -->
 ```mermaid
 flowchart LR
   comprador[Comprador]
@@ -153,6 +154,7 @@ Piezas mínimas:
 3. **Dual-run opcional**: comparar respuestas (shadow) antes de cortar.
 4. **Criterio de retiro**: el tráfico residual es tan pequeño que el legado puede apagarse o quedar como maestro de un dominio distinto.
 
+<!-- figura: Strangler fig sobre el stock legado -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -239,6 +241,7 @@ Orden típico (ajústalo a la evidencia):
 5. **Reservas.** Solo cuando las lecturas son aburridas. Aquí aparecen sagas o compensación (Capítulo 5) si el maestro sigue siendo el legado.
 6. **Retiro.** Borrar adaptador SOAP de los caminos muertos. Apagar cuentas. Actualizar C4 y ADR a estado *sustituida*.
 
+<!-- figura: Roadmap por incrementos frente al big-bang -->
 ```mermaid
 flowchart LR
   instr[Instrumentar y encapsular]
@@ -261,6 +264,7 @@ Dos modos conviven y no se mezclan en el mismo flag:
 - **Sombra (*shadow*)**: el facade responde con el legado. En paralelo llama al read model nuevo, compara y registra. El comprador no ve el camino nuevo.
 - **Live piloto**: el facade responde con el read model para el 5 % de SKU. El legado se sigue consultando en sombra un tiempo, por si hay que volver.
 
+<!-- figura: Dual-run: sombra, umbral, rollback y retiro -->
 ```mermaid
 sequenceDiagram
   autonumber
@@ -384,6 +388,7 @@ La modernización del inventario se atasca menos por falta de Kubernetes que por
 | Flag eterno y strangler sin fecha | Tres años de proxy; el legado sigue maestro y opaco | El retiro no formaba parte del incremento | Checklist de retiro: cero tráfico SOAP en lecturas cortadas, flag borrado |
 | Extraer checkout “por simetría” | Más servicios, mismo acoplamiento al stock | Se reabrió el Capítulo 4 sin dolor de equipo | Un equipo; el dolor es la dependencia; no microservicio de cobro |
 
+<!-- figura: Error: flag eterno sin criterio de retiro -->
 ```mermaid
 flowchart LR
   instr[Instrumentar facade]
