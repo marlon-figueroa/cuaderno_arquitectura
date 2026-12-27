@@ -6,7 +6,7 @@ Raíz ejecutable del cuaderno: capítulos Markdown, metadatos, estilos y script 
 
 | Ruta | Descripción |
 |------|-------------|
-| `capitulo_01.md` … `capitulo_12.md` | Contenido por capítulo (convención del índice) |
+| `capitulo_01.md` … `capitulo_15.md` | Contenido por capítulo (convención del índice) |
 | `imagenes/` | Figuras (`![descripción](imagenes/archivo.png)`) |
 | Bloques `mermaid` en `.md` | Se convierten a PNG en `build/diagramas/` al generar (requiere Node/`mmdc`) |
 | `metadata.yaml` | Metadatos Pandoc (título, autor, TOC) |

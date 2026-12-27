@@ -4,523 +4,605 @@ part: estilos_y_patrones
 status: complete
 ---
 
-# Cap. 4: Arquitecturas orientadas a eventos y sistemas distribuidos
+# Cap. 4: Monolito, monolito modular y microservicios
 
 ## Objetivos de aprendizaje
 
 Al terminar este capítulo deberías poder:
 
-- Elegir **síncrono o asíncrono** con un escenario de calidad (latencia percibida, acoplamiento temporal, degradación), no por moda.
-- Distinguir **comando, evento de dominio, evento de integración y notificación**, y elegir **pub/sub** frente a **log** según retención y replay.
-- Explicar **consistencia eventual**, CAP y PACELC en lenguaje de producto (stock, cobro, pedido) sin teoremas de pizarra.
-- Diseñar consumidores **idempotentes**, políticas de **orden** y claves de duplicado.
-- Aplicar **outbox**, **saga** (orquestación o coreografía) y **compensación**, y retomar el **Circuit Breaker** del Capítulo 1 en llamadas remotas.
-- Operar **fallos parciales**: timeouts, reintentos con backoff, mensajes venenosos y **DLQ**, sobre el checkout del marketplace B2C.
+- Distinguir **unidad de despliegue**, **límite de módulo** y **límite de equipo**, y explicar por qué no coinciden siempre.
+- Decidir cuándo un **monolito** encaja y reconocer síntomas de acoplamiento interno antes de que el sistema se vuelva inoperable.
+- Diseñar un **monolito modular**: APIs internas, datos por módulo y reglas que se pueden hacer cumplir en el repositorio.
+- Evaluar **microservicios** como descomposición por dominio con propiedad de datos, no como “muchos repositorios”.
+- Comparar los tres estilos en despliegue, consistencia, operación y organización, y registrar el trade-off (Capítulo 2).
+- Proponer un **recorte de servicio** justificado en el marketplace B2C, sin convertir el recorte en un programa de modernización completo (eso es el Capítulo 14).
+- Extraer un módulo paso a paso (contrato, dual-run del cliente, corte de JOIN) y reconocer un contraejemplo de Conway: muchos repos, un solo backlog.
 
-## 1. Síncrono y asíncrono no son morales
+## 1. Un espectro de estilos, no un premio
 
-Una llamada **síncrona** espera una respuesta en el mismo hilo de la petición del usuario (o del worker). Una interacción **asíncrona** publica un hecho o un comando y sigue; el resultado llega después, por otro canal o por un estado que el cliente consulta. Ninguna es “más moderna”. El Capítulo 3 te dejó un monolito modular o un recorte de pagos: **el conector** entre esas piezas es lo que este capítulo diseña.
+El Capítulo 1 presentó monolito, monolito modular y microservicios como **estilos**: familias de estructura con reglas distintas sobre qué se despliega junto y cómo se comunican las piezas. El error más caro es tratarlos como etapas de madurez. Son **puntos en un espectro de independencia**.
 
-En el marketplace B2C del Capítulo 1 el comprador pulsa “Pagar”. Tres preguntas distintas:
+Tres preguntas separadas, que a menudo se mezclan:
 
-| Pregunta | Síncrono encaja si… | Asíncrono encaja si… |
-|----------|---------------------|----------------------|
-| ¿El usuario necesita la respuesta ahora? | “¿Cobré o no?” | “¿Salió el correo de confirmación?” |
-| ¿El otro sistema puede estar caído? | Debes fallar o degradar en la misma petición | Puedes diferir (envío, ranking, comisión) |
-| ¿Acoplamiento temporal? | Checkout no puede continuar sin stock reservado | Catálogo no debe bloquearse porque el worker de mails esté lento |
+| Pregunta | Respuesta en un monolito clásico | Respuesta en monolito modular | Respuesta en microservicios |
+|----------|----------------------------------|-------------------------------|----------------------------|
+| ¿Qué se despliega? | Un artefacto | Un artefacto | Varios artefactos independientes |
+| ¿Dónde está el límite de cambio? | Difuso (paquetes, convención) | Módulos con API interna | Proceso, red y contrato versionado |
+| ¿Quién puede avanzar sin coordinar un release? | Todo el equipo, o nadie si el build es frágil | Equipos si respetan módulos | Equipos dueños de cada servicio |
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant C as Comprador
-  participant Api as API checkout
-  participant Pay as Pasarela
-  participant Q as Cola o log
-  participant Mail as Worker correo
-  rect rgb(214, 228, 240)
-    Note over C,Pay: cobro sincrono
-    C->>Api: confirmar pedido
-    activate Api
-    Api->>Pay: cobro sincrono
-    activate Pay
-    Pay-->>Api: autorizado
-    deactivate Pay
-    Api-->>C: pedido pagado
-  end
-  rect rgb(232, 238, 244)
-    Note over Api,Mail: notificacion asincrona
-    Api->>Q: OrderPaid
-    deactivate Api
-    Q->>Mail: OrderPaid
-    activate Mail
-    Mail-->>Q: ack
-    deactivate Mail
-  end
+Un equipo de seis puede tener **límites de módulo** excelentes y un solo despliegue. Sesenta personas pueden tener veinte servicios y un release semanal coordinado si comparten base de datos. La independencia no la da el número de repositorios; la dan **contratos, datos y gobierno** (Capítulo 2).
+
+El caso conductor sigue siendo el **marketplace B2C** del Capítulo 1: compradores, vendedores externos, pasarela de pago, inventario legacy y soporte. Aquí no rediseñamos el producto; partimos el **interior** de esa caja.
+
+![Figura 3.1 — Tres puntos del espectro: un proceso con codigo mezclado, un proceso con limites de modulo, y varios servicios con datos propios.](imagenes/fig03_espectro_despliegue.svg)
+
+Importan cuatro independencias: **despliegue**, **fallo**, **escala** y **equipo**. Microservicios las maximizan a costa de red y operación; el monolito las minimiza a cambio de simplicidad; el modular intenta las de cambio y equipo sin pagar aún proceso y red. Un p95 de búsqueda “menor que 400 ms” (Capítulo 1) no exige servicios: a menudo basta caché y un módulo de catálogo. Un escenario de **disponibilidad de cobro** sí empuja a aislar la pasarela, primero como módulo y después, si duele, como servicio. Escribe el escenario antes de dibujar cajas.
+
+## 2. El monolito: cuándo encaja
+
+Un **monolito** es una unidad desplegable que concentra la lógica de negocio del producto. Puede ser un proceso HTTP, un binario con workers embebidos o un “modular monolith” mal llamado si los paquetes no tienen dientes. Lo distintivo es: **un release mueve todo**.
+
+### Ventajas reales (no nostálgicas)
+
+- **Transacciones locales.** Reservar stock, crear pedido y marcar “pendiente de cobro” en PostgreSQL evita sagas el primer año, mientras el marketplace explora comisiones y devoluciones.
+- **Rastreo sencillo.** El incidente “pagó y no hay pedido” se investiga en un proceso, no en tres colas.
+- **Contrato implícito barato.** Un cambio de `Listing` se recompila; no hay `ListingUpdated` v2 el mes dos.
+- **Operación mínima.** Un pipeline, un artefacto, un rol de base de datos. Encaja con equipos pequeños.
+
+### Cuándo suele ser la decisión correcta
+
+| Señal | Lectura |
+|-------|---------|
+| Dominio aún inestable (qué es un “pedido” cambia cada sprint) | Partir servicios congelaría malos límites |
+| Un equipo o dos que se hablan a diario | El coste de red y de on-call no se amortiza |
+| Tráfico heterogéneo todavía no demostrado | Escalar el proceso entero es más barato que operar N |
+| Inventario legacy y pasarela son **sistemas externos**, no tu producto | El monolito puede ser adaptador; no hace falta “servicio inventario” interno el día uno |
+
+Martin Fowler popularizó **Monolith First** no como dogma anti-microservicios, sino como hipótesis: hasta que el dominio y el dolor organizacional sean visibles, el coste de la distribución supera el beneficio.
+
+### El monolito del marketplace, día uno
+
+Tiene sentido un proceso que exponga la API HTTP, hable con la pasarela, consulte el inventario legacy y escriba en PostgreSQL, más un worker de correos si quieres aislar SMTP. Eso ya es el C4 de contenedores del Capítulo 1: un **monolito con un asíncrono local**. El Capítulo 5 cubre cuándo esos eventos cruzan procesos de verdad.
+
+### Lo que el monolito no perdona
+
+El riesgo no es “ser monolito”. Es **acoplamiento interno sin mapa**. Tablas que todo el mundo escribe, paquetes `utils` que importan dominio, y un `OrderService` que conoce HTML de vendedor, reglas de comisión y plantillas de correo. Ese sistema sigue siendo un solo despliegue, pero ya no es barato de cambiar. La cimentación del Capítulo 1 (decisiones) sigue ahí; el esqueleto se pudrió.
+
+## 3. Acoplamiento interno: síntomas, causas y primeros frenos
+
+El acoplamiento es el grado en que un cambio en un sitio obliga a cambiar otro. En un monolito el compilador y la base de datos **esconden** el acoplamiento: “compila, luego es que está bien”. Hasta que el viernes el deploy de un texto legal en FAQ tumba el checkout porque alguien reutilizó un enum.
+
+### Síntomas que importan más que el número de líneas
+
+| Síntoma | Qué suele haber debajo | Primer freno (aún monolito) |
+|---------|------------------------|-----------------------------|
+| Merge conflictivo en `models.py` / `entities.ts` cada semana | Modelo de datos global | Partir esquemas o paquetes por dominio |
+| Un test de catálogo falla si no levantas pagos | Fixtures cruzadas; no hay API interna | Puertos de prueba; fakes por módulo |
+| “Nadie toca el módulo de envíos” | Miedo, no complejidad inherente | Dueño explícito; tests de caracterización |
+| Deploys de 40 minutos “por si acaso” | Suite acoplada; arranque pesado | Test pyramid por módulo; build incremental |
+| Hotfix de comisión exige entender SMTP | Responsabilidad mezclada (Capítulo 1, SOLID) | Fachada de checkout que no envía correo |
+
+### Tres formas de acoplamiento que aparecen juntas
+
+**De conocimiento:** el módulo de pedidos importa clases internas de catálogo (`ListingRow`, no `ListingPublic`). **De datos:** foreign keys y transacciones que cruzan “dominios” que solo existen en la cabeza. **Temporal:** para publicar un cambio de precio hay que desplegar también el worker de ranking porque comparten un cron en el mismo binario.
+
+```typescript
+// Anti-patron: pedidos importa el almacenamiento de catalogo
+import { listingTable } from "../catalog/internal/listingTable";
+
+export async function addLine(orderId: string, listingId: string) {
+  const row = await listingTable.findById(listingId);
+}
+
+// Puerto: el limite es el contrato, no HTTP
+export interface CatalogReader {
+  getPurchasable(listingId: string): Promise<PurchasableListing>;
+}
 ```
 
-El cobro es síncrono porque el escenario de calidad es “el comprador se va con un sí o un no en menos de N segundos”. El correo es asíncrono porque un SMTP caído no debe deshacer el cobro. Mezclar los dos en un solo `await sendEmail()` dentro de `placeOrder` es el acoplamiento que el Capítulo 3 ya señaló.
+En el mismo proceso el puerto es una interfaz y un adaptador SQL. El día que extraigas catálogo, el adaptador pasa a HTTP o a eventos (Capítulos 4 y 5). Si empiezas por HTTP “para estar listos”, pagas latencia y fallos parciales sin haber ganado un límite real.
 
-### Acoplamiento temporal y espacial
+### El gran lodazal (big ball of mud)
 
-Hohpe y Woolf (EIP) distinguen **espacio** (¿conozco al otro extremo?) y **tiempo** (¿debe estar vivo ahora?). HTTP a un servicio de envíos acopla ambas. Un evento `OrderPaid` en un log desacopla tiempo (envíos puede ir atrasado) y, si el contrato es el esquema del evento, también espacio (catálogo no conoce la URL de envíos). El Capítulo 5 profundiza contratos de API; aquí importa que **el evento es un contrato**, no un log de depuración.
+El **big ball of mud** (Foote y Yoder) crece por parches sin estructura. En el marketplace: una tabla `items` que sirve para anuncio, línea de carrito, almacén y ticket de soporte. El monolito no es el lodazal; el lodazal es la **ausencia de límites**. Extraer un microservicio de esa tabla copia el lodazal a la red.
 
-### Anti-patrón: asíncrono para esconder latencia mala
+Criterio práctico: si no puedes nombrar **qué no debe importar** un paquete, no tienes módulo. Tienes carpetas.
 
-Meter en una cola una reserva de stock que el comprador necesita ver confirmada no hace el sistema más resiliente: hace la UI mentirosa. Si el invariante es “no vender de más”, o reservas de forma síncrona (módulo o servicio de inventario) o diseñas una compensación visible (“te avisaremos si no hay stock”) con política de negocio explícita. Lo asíncrono no borra invariantes; los **aplaza**.
+## 4. Monolito modular: un despliegue, límites que duelen si se cruzan
 
-## 2. Tipos de mensaje, pub/sub y log
+Un **monolito modular** mantiene **una unidad de despliegue** (o muy pocas: API + worker) y trata los módulos como si fueran candidatos a servicio: API explícita, datos propios, dueño, y tests que fallan si cruzas el límite. Es el puente más útil para el marketplace mientras el dominio se estabiliza y el equipo aún no justifica una malla de servicios. El **Capítulo 3** va antes: primero se nombran contextos, lenguaje e invariantes; después se decide si esos límites viven en un solo artefacto. Un módulo sin bounded context es una carpeta con pretensiones.
 
-Llamar “evento” a todo produce sagas accidentales. Cuatro tipos, con nombres en inglés en el cable y explicación en español:
+### Qué es un módulo aquí
 
-| Tipo | Intención | Ejemplo en el marketplace | Quién lo consume |
-|------|-----------|---------------------------|------------------|
-| **Command** | “Haz esto”; hay un destinatario esperado | `ChargePayment`, `ReserveStock` | Un dueño (pagos, adaptador de inventario) |
-| **Domain event** | “Esto ocurrió” dentro de un módulo | `OrderPlaced` en checkout | El propio módulo y, a veces, integraciones |
-| **Integration event** | Hecho **estable** para otros contextos | `OrderPaid` con `orderId`, `amount`, `sellerId` | Envíos, comisiones, notificaciones |
-| **Notification** | “Pasa algo; ve a mirar el detalle” | `OrderPaidNotice` con solo `orderId` | Quien luego llama a la API de pedidos |
+No es una carpeta `modules/catalog`. Es un **bounded context** ligero (lenguaje de DDD sin exigir event sourcing):
 
-Los eventos de integración se versionan como una API (Capítulo 5). Si publicas el agregado entero de pedidos, has acoplado el esquema interno al mundo. Prefiere un payload **mínimo y estable**.
+- **Vocabulario propio.** En catálogo, `Listing` y `Visibility`. En pedidos, `Order` y `Line`. No un `Item` universal.
+- **API interna.** Funciones o clases públicas; el resto es `internal` de verdad (visibilidad de paquete, lint, o test de arquitectura).
+- **Datos.** Tablas o esquema PostgreSQL que solo ese módulo escribe. Otros leen por API o por una vista publicada, no por JOIN improvisado.
+- **Dueño.** Un equipo o una persona rotativa con mandato de rechazar PRs que perforen el límite.
 
 ```yaml
-# Contrato de integracion (ejemplo)
-type: OrderPaid
-version: 1
-occurredAt: "2026-11-11T15:04:05Z"
-idempotencyKey: "order_8891_paid"
-data:
-  orderId: "8891"
-  buyerId: "b-17"
-  amount:
-    cents: 4590
-    currency: "EUR"
-  sellerIds: ["s-4", "s-9"]
+# Mapa de módulos del marketplace (aún un artefacto)
+modules:
+  catalog:
+    writes: [listings, listing_media, search_docs]
+    api: [getPurchasable, searchListings, publishListing]
+    team: catalog-squad
+  checkout:
+    writes: [carts, orders, order_lines]
+    api: [placeOrder, getOrder]
+    team: commerce-squad
+  payments:
+    writes: [payment_attempts, payment_receipts]
+    api: [chargeOrder, refund]
+    team: commerce-squad
+  inventoryAdapter:
+    writes: [stock_snapshots]  # cache local; el maestro es el legacy
+    api: [checkAvailability, commitReservation]
+    team: commerce-squad
+  shipping:
+    writes: [shipments, tracking_events]
+    api: [scheduleShipment]
+    team: ops-squad
+  notifications:
+    writes: [outbox_messages]
+    api: [enqueue]
+    team: platform
 ```
 
-### Pub/sub: fan-out, poca memoria
+`inventoryAdapter` deja explícito que **no somos dueños** del stock maestro (restricción del Capítulo 1). No extraerás un “microservicio de inventario de verdad” hasta que el legado deje de ser sistema de registro: eso es modernización (Capítulo 14).
 
-En **publicación/suscripción** un broker entrega el mensaje a los suscriptores vivos (o con colas por suscriptor, según el producto). Encaja con notificaciones, invalidación de caché, “el vendedor acaba de publicar”. La retención suele ser corta. Si el worker de envíos estuvo apagado tres días, **no esperes replay completo** salvo que el producto lo ofrezca con colas durables.
+### APIs internas que no son teatro
 
-### Log: append-only, offset, replay
-
-Un **log** (el modelo de Kafka y similares) persiste la secuencia. Cada consumidor guarda un **offset**. Puedes reconstruir una proyección de “pedidos pagados por vendedor” desde cero. Encaja con integraciones que deben **ponerse al día**, auditorías y varios consumidores independientes del mismo hecho `OrderPaid`.
-
-![Figura 4.1 — Pub/sub entrega en fan-out con poca retencion; el log guarda la secuencia y cada consumidor avanza su offset.](imagenes/fig04_pubsub_vs_log.svg)
-
-| Criterio | Pub/sub (colas / topics volatiles) | Log de eventos |
-|----------|------------------------------------|----------------|
-| Retención | Horas o hasta ack | Días a compactación por clave |
-| Replay | Limitado; a menudo reinyectar a mano | Natural (mover offset) |
-| Orden | Por cola o no hay | Por partición / clave |
-| Fan-out | Fácil (N colas o N suscripciones) | Grupos de consumidores |
-| Uso típico en el marketplace | Correos, webhooks de “aviso” | `OrderPaid` para envíos, comisiones, analítica |
-
-No necesitas un log el día uno del monolito modular. Un outbox a una cola durable ya desacopla SMTP. El log aparece cuando **varios consumidores** deben leer la misma historia y **reconstruir** estado. Elegir Kafka “por si acaso” es el YAGNI del Capítulo 1 aplicado a infraestructura.
-
-```mermaid
-flowchart TD
-  q{Varios consumidores deben reconstruir la misma historia?}
-  q -->|No: un aviso, un mail| pub[Cola o pub/sub durable]
-  q -->|Si: envios + comisiones + analitica de OrderPaid| log[Log con offset]
-  pub --> yagni[Outbox a una cola basta en el monolito modular]
-  log --> replay[Replay y grupos de consumidores]
-```
-
-### Event sourcing no es obligatorio
-
-**Event sourcing** guarda el estado como secuencia de hechos del agregado. Es un patrón de **persistencia**, no un sinónimo de “arquitectura orientada a eventos”. Puedes emitir `OrderPaid` desde un modelo CRUD en PostgreSQL (outbox) sin event sourcing. Introducir sourcing en checkout el mismo trimestre del recorte de pagos (Capítulo 3) suele ser dos migraciones a la vez. Este cuaderno no lo exige.
-
-## 3. Consistencia, CAP y PACELC en el mostrador
-
-El comprador cree que hay una sola verdad: “pagué, el pedido existe, el stock bajó, el vendedor se enteró”. En un proceso con una transacción (monolito clásico, Capítulo 3) casi es cierto. En distribución, **cada dueño de datos** confirma lo suyo. El sistema es correcto si las **inconsistencias transitorias** están acotadas y son observables.
-
-### CAP, sin teatro
-
-Brewer: en un particionado de red, un sistema de datos elige **consistencia** (todos ven lo mismo) o **disponibilidad** (sigo aceptando escrituras). No eliges CAP en un slide; eliges qué hace checkout si **no habla** con el adaptador de inventario:
-
-- **Priorizar consistencia:** rechaza el pedido (“no pude reservar”). El comprador espera. No vendes de más.
-- **Priorizar disponibilidad:** acepta el pedido y reconcilias después (compensación, cola de “stock pendiente”). Puedes vender de más o cancelar.
-
-Ninguna es gratis. Documenta la elección en una mini-ADR (Capítulo 2) ligada a un escenario: “en partición con el legado, no vendemos; error explícito al comprador”.
-
-### PACELC, el resto del tiempo
-
-Abadi: si hay **Partición**, ¿A o C? **Else** (sin partición), ¿**Latencia** o **Consistencia**? Incluso con la red sana, replicar el catálogo a una caché o a un índice de búsqueda es elegir **L**: el precio en listado puede ir 60 s atrasado (la ADR de caché del Capítulo 1). El cobro, en cambio, elige **C** respecto a la pasarela: no prometes “pagado” con un saldo sucio.
-
-| Flujo | Sin partición | Con partición hacia un dependiente |
-|-------|---------------|-------------------------------------|
-| Listado / búsqueda | Acepta staleness (L) | Sirve caché o réplica; no tumba el sitio |
-| Checkout vs pasarela | Espera respuesta (C percibida) | Falla o reintenta acotado; no inventes “pagado” |
-| Checkout vs inventario legado | Reserva síncrona si el SLA lo permite | Política de negocio: rechazar o pedido condicional |
-| Envíos tras `OrderPaid` | Eventual: el manifiesto tarda segundos | El log retiene; envíos se pone al día |
-
-### El pedido como máquina de estados, no como fila mágica
-
-```mermaid
-stateDiagram-v2
-  direction LR
-  [*] --> PendienteCobro
-  PendienteCobro --> Pagado: PaymentCaptured
-  PendienteCobro --> Cancelado: cobro rechazado o timeout
-  Pagado --> EnPreparacion: StockCommitted
-  Pagado --> ReembolsoPendiente: stock insuficiente
-  EnPreparacion --> Enviado: ShipmentDispatched
-  ReembolsoPendiente --> Cancelado: refund OK
-```
-
-Cada transición la **dueña** un módulo o servicio. Pagos no pone `Enviado`. Envíos no pone `Pagado`. La consistencia del producto es la **composición** de esas máquinas, no un `UPDATE` global.
-
-## 4. Idempotencia, duplicados y orden
-
-En sistemas distribuidos el contrato de entrega más común es **al menos una vez**: el broker reentrega si no hubo ack, el cliente reintenta si hubo timeout, el comprador pulsa dos veces. “Exactamente una vez” de punta a punta es marketing o un recorte muy estrecho (una cola, un consumidor, un almacén). Diseña como si **todo llegara dos veces**.
-
-### Idempotencia
-
-Una operación es **idempotente** si aplicarla N veces deja el mismo estado que una. `chargeOrder` con `idempotencyKey` estable (`order_8891_paid`) debe devolver el mismo `ChargeResult` la segunda vez, no un segundo cargo. La pasarela suele ofrecer la misma semántica; tu tabla `payment_attempts` debe respetarla **antes** de llamar.
+Una API interna buena es **pequeña y estable**, no un reexport del modelo relacional.
 
 ```typescript
-async function chargeOrder(cmd: ChargeCommand, store: PaymentStore, gateway: PaymentGateway) {
-  const existing = await store.findByKey(cmd.idempotencyKey);
-  if (existing) return existing.result; // no segundo cobro
+export type PurchasableListing = {
+  listingId: string;
+  sellerId: string;
+  price: Money;
+  title: string;
+  isAvailable: boolean;
+};
 
-  const result = await gateway.charge(cmd);
-  await store.save({ key: cmd.idempotencyKey, result });
-  return result;
+export interface CatalogModuleApi {
+  getPurchasable(listingId: string): Promise<PurchasableListing | null>;
+  searchListings(query: SearchQuery): Promise<SearchPage>;
 }
 ```
 
-Los consumidores de `OrderPaid` también: insertar un `shipment` con clave `orderId` (unique) o guardar `processed_events`. Sin eso, dos entregas = dos manifiestos de envío.
+Checkout no pregunta por `listing_media`. Notifications no conoce `Order`. Payments expone `chargeOrder(orderId, amount, idempotencyKey)`: el Capítulo 5 explica por qué esa clave importa cuando la pasarela se llama dos veces.
 
-```sql
--- Consumidor de envíos: la segunda entrega del mismo orderId no crea otro manifiesto
-INSERT INTO shipments (order_id, status)
-VALUES ('8891', 'scheduled')
-ON CONFLICT (order_id) DO NOTHING;
+### Datos por módulo, sin fingir distribución
 
--- Tabla de procesados si el efecto no tiene unique natural
-INSERT INTO processed_events (idempotency_key, consumer)
-VALUES ('order_8891_paid', 'shipping')
-ON CONFLICT (idempotency_key, consumer) DO NOTHING;
-```
-
-### Orden: global es un mito útil
-
-Orden **total** de todos los eventos del marketplace no escala y casi nunca se necesita. Orden **por clave** sí: los eventos de un `orderId` en la misma partición llegan en orden de append. Los de dos pedidos distintos pueden intercalarse. No diseñes un consumidor que asuma “todos los `ListingUpdated` del mundo en orden de reloj de pared”.
-
-Si envíos recibe `OrderPaid` antes que un hipotético `FraudCleared` y ambos importan, o bien **unificas** el hecho (`OrderReadyToShip`) o bien el consumidor es una máquina de estados que **espera** (y tiene timeout). Reordenar en el consumidor con buffers infinitos es un sistema nuevo, peor.
-
-### Relojes y “quién ganó”
-
-No compares `updated_at` de dos bases para resolver conflictos de stock. Usa versiones de agregado, timestamps del log, o “el dueño gana” (el legado de inventario es maestro; tu `stock_snapshots` es caché). El Capítulo 3 ya prohibió dos escritores; este capítulo prohíbe **arbitraje por reloj local**.
-
-## 5. Outbox, saga y compensación
-
-Tres patrones que aparecen juntos en el checkout. No son adornos: son la respuesta a “ya no hay una transacción que cubra pedido + cobro + stock + correo”.
-
-### El problema de la doble escritura
-
-Checkout escribe `orders` y publica `OrderPaid` en el broker en dos I/O. Si el proceso muere en medio: pedido sin evento, o evento sin pedido. Los consumidores no pueden fiarse. El **outbox** mete el evento en **la misma transacción** que el estado:
-
-1. Transacción local: `UPDATE orders` + `INSERT outbox`.
-2. Un publicador lee el outbox, publica, marca enviado.
-3. El publicador es idempotente (la misma fila no se publica como dos hechos distintos; el consumidor sigue siendo idempotente).
+Reglas que se hacen cumplir en revisión y, mejor, en tests: **un solo módulo escribe** cada tabla; **prohibido FK** entre esquemas de distinto módulo (salvo `orders.listing_id` como identificador opaco); **transacciones** no cruzan módulos salvo un caso listado (`placeOrder` el día uno); **informes** multi-módulo van a un modelo de lectura, no a un JOIN en caliente desde la API pública.
 
 ```mermaid
-sequenceDiagram
-  autonumber
-  participant Api as checkout
-  participant Db as PostgreSQL
-  participant Pub as Publicador outbox
-  participant Log as Log o cola
-  participant Ship as envios
-  rect rgb(214, 228, 240)
-    Note over Api,Db: misma transaccion
-    Api->>Db: begin
-    activate Api
-    Api->>Db: insert order Pagado
-    Api->>Db: insert outbox OrderPaid
-    Api->>Db: commit
-    deactivate Api
-  end
-  rect rgb(232, 238, 244)
-    Note over Pub,Ship: publicacion asincrona
-    Pub->>Db: leer outbox
-    activate Pub
-    Pub->>Log: OrderPaid
-    Pub->>Db: marcar publicado
-    deactivate Pub
-    Log->>Ship: OrderPaid
-    activate Ship
-    deactivate Ship
-  end
+flowchart TB
+  api[API HTTP]
+  catalog[Modulo catalogo]
+  checkout[Modulo checkout]
+  payments[Modulo pagos]
+  dbCat[(schema catalog)]
+  dbOrd[(schema orders)]
+  dbPay[(schema payments)]
+  api --> catalog
+  api --> checkout
+  checkout --> catalog
+  checkout --> payments
+  catalog --> dbCat
+  checkout --> dbOrd
+  payments --> dbPay
 ```
 
-En un monolito modular el outbox puede ser una tabla por módulo (`payments.outbox`, `checkout.outbox`). Al extraer el servicio de pagos (Capítulo 3), el patrón **viaja con el servicio**; no lo inventes en el broker.
+Las flechas de checkout hacia catálogo y pagos son **llamadas in-process**. El inventario legacy sigue fuera (C4 de contexto). El worker de notificaciones puede ser el segundo contenedor del Capítulo 1; lo modular es que checkout **no** abre SMTP.
 
-### Saga: orquestación y coreografía
+Sin dientes el modular regresa al lodazal en un trimestre. Los dientes no son un framework: son **reglas que fallan en CI**.
 
-Una **saga** es una secuencia de transacciones locales con **compensaciones**, no un 2PC distribuido. Dos estilos:
-
-| Criterio | Orquestación | Coreografía |
-|:---------|:-------------|:------------|
-| Coordinación | Un proceso `CheckoutSaga` (o checkout) envía comandos | Cada servicio reacciona a eventos |
-| Visibilidad | Un lugar para ver el estado de la saga | Hay que correlacionar trazas |
-| Acoplamiento | El orquestador conoce los pasos | Servicios acoplados a eventos ajenos si el contrato es pobre |
-| Encaje | Checkout: cobro, stock, envío inicial | `OrderPaid` a envíos y comisiones en paralelo |
-
-: Orquestación frente a coreografía {tbl-colwidths="[20,40,40]"}
-
-```{=latex}
-\clearpage
+```ini
+# .importlinter (extracto): checkout no importa el modelo relacional de catalogo
+[importlinter:contract:checkout-catalog]
+name = Checkout habla a catalogo solo por CatalogModuleApi
+type = forbidden
+source_modules =
+    marketplace.checkout
+forbidden_modules =
+    marketplace.catalog.tables
+    marketplace.catalog.models
 ```
+
+```
+# CODEOWNERS: un PR que toca dos módulos pide dos dueños
+/src/catalog/**   @catalog-squad
+/src/checkout/**  @commerce-squad
+```
+
+Un test de arquitectura (ArchUnit, dep-cruiser o equivalente) y una mini-ADR del Capítulo 2 sobre transacciones cruzadas cierran el mismo contrato. Con dientes, muchos productos **nunca** necesitan el siguiente paso: eso es una decisión válida, no una etapa incompleta.
+
+## 5. Microservicios: dominio, datos y Conway
+
+Un **microservicio** es un **desplegable independiente** con ciclo de vida propio y, de forma no negociable, **datos que no comparte en escritura**. El tamaño en líneas engaña: 800 líneas dueñas de `payment_attempts` y publicadas sin coordinar catálogo sí lo son; 80 líneas contra la misma base que checkout son un **monolito distribuido**.
+
+### Descomposición por dominio, no por capa técnica
+
+Partir “frontend / backend / base de datos” o “el servicio de utilidades” produce fronteras que no coinciden con el cambio de negocio. La heurística útil es el **contexto delimitado**: qué lenguaje usa el experto, qué invariantes hay que proteger juntos, qué equipo puede ser dueño.
+
+En el marketplace:
+
+| Candidato | Lenguaje e invariantes | ¿Servicio o módulo? |
+|-----------|------------------------|---------------------|
+| Catálogo | Anuncio, visibilidad, búsqueda | Módulo largo tiempo; servicio si escala y equipo se separan |
+| Checkout / pedidos | Carrito, pedido, estado de cobro | Núcleo; extraer tarde |
+| Pagos | Intento, recibo, idempotencia, PCI | Candidato temprano a servicio o proceso aislado |
+| Envíos | Manifiesto, tracking, transportista | Candidato si operaciones es otro equipo |
+| Adaptador de inventario | Traducir SKU legado, reserva | Módulo; el legado no se “microservicia” por decreto |
+
+Extraer **pagos** porque el dominio de cobro, el secreto PCI y el ritmo de cambio de la pasarela no son los de catálogo es descomposición por dominio. Extraer **“el servicio de repositorios SQL”** es descomposición por capa: todos los equipos siguen coordinando cada migración.
+
+### Propiedad de datos
+
+Si dos servicios escriben la misma tabla `orders`, no tienes microservicios: tienes una base compartida con latencia. Cada servicio publica **hechos** (eventos, Capítulo 5) o **APIs de lectura** (Capítulo 6). Las réplicas y los modelos de consulta se construyen aguas abajo. El checkout dueño de `orders` no deja que envíos haga `UPDATE orders SET status`. Envíos escribe `shipments` y emite `ShipmentDispatched`; checkout, si necesita el estado, lo proyecta.
 
 ```mermaid
-sequenceDiagram
-  autonumber
-  participant Orq as CheckoutSaga
-  participant Pay as pagos
-  participant Inv as inventario
-  participant Ship as envios
-  Orq->>Pay: ChargePayment
-  activate Orq
-  activate Pay
-  Pay-->>Orq: PaymentCaptured
-  deactivate Pay
-  Orq->>Inv: CommitReservation
-  activate Inv
-  Inv-->>Orq: StockCommitted
-  deactivate Inv
-  Orq->>Ship: ScheduleShipment
-  activate Ship
-  Note over Orq,Inv: si stock falla: RefundPayment
-  deactivate Ship
-  deactivate Orq
+flowchart LR
+  checkoutSvc[Servicio pedidos]
+  paySvc[Servicio pagos]
+  shipSvc[Servicio envios]
+  ordersDb[(BD pedidos)]
+  payDb[(BD pagos)]
+  shipDb[(BD envios)]
+  checkoutSvc --> ordersDb
+  paySvc --> payDb
+  shipSvc --> shipDb
+  checkoutSvc -->|OrderPlaced| paySvc
+  paySvc -->|PaymentCaptured| checkoutSvc
+  checkoutSvc -->|OrderPaid| shipSvc
 ```
 
-Coreografía pura para el **camino feliz post-pago** (correos, comisiones) reduce el orquestador-dios. Orquestación para el **camino que debe compensar** (cobro + stock) evita que cada servicio conozca la política de reembolso.
+Ese diagrama ya es un sistema distribuido: fallos parciales, duplicados, orden. El Capítulo 5 es el manual de supervivencia. No extraigas el servicio el mismo sprint en que aprendes sagas.
 
-### Compensación no es undo mágico
+### Ley de Conway
 
-Compensar un cobro es un **reembolso**, otro hecho de negocio, con su idempotencia y su tardanza bancaria. Compensar un envío ya despachado no es un `DELETE`; es una logística inversa. Si no puedes compensar, **no diseñes la saga como si pudieras**: reserva stock **antes** de cobrar, o cobra con captura diferida, según la pasarela. Eso es decisión de dominio, no de broker.
+Melvin Conway observó que el sistema replica la estructura de comunicación de quien lo diseña. Si catálogo y checkout son el mismo squad y el mismo stand-up, forzar dos servicios añade reuniones de contrato. Si pagos es un equipo con on-call propio, compliance y un calendario de cambios de pasarela, **un servicio (o un módulo férreo)** alinea arquitectura y organización.
 
-Anti-patrones: saga que cruza diez servicios para un CRUD; compensación que intenta “rollback” de un email ya leído; orquestador que además escribe las tablas de todos (vuelta al monolito, Capítulo 3, con extra de red).
+La lectura inversa: **si cambias la arquitectura sin cambiar equipos, Conway te devuelve el acoplamiento**. Veinte repositorios y un único backlog “plataforma marketplace” son un monolito distribuido. El gobierno del Capítulo 2 (quién decide límites y excepciones de datos) es parte del estilo, no un anexo de proceso.
 
-## 6. Circuit Breaker en llamadas remotas (retoma el Capítulo 1)
+### Contraejemplo de Conway: 20 repos, 1 backlog, 1 stand-up
 
-El Capítulo 1 introdujo el **Circuit Breaker**: cerrado (tráfico normal), abierto (fallo rápido), semiabierto (prueba). En este capítulo el patrón deja de ser dibujo y se vuelve **obligatorio** en todo conector síncrono hacia fuera: pasarela de pago, inventario legacy, API de transportista.
+El enunciado cabe en una frase de pasillo: “ya somos microservicios: tenemos veinte repositorios”. El contraejemplo se ve el lunes. Hay veinte repos (`marketplace-catalog`, `marketplace-checkout`, `marketplace-payments`, `marketplace-shipping`, y dieciséis más, algunos de una tabla). Hay **un** backlog “plataforma marketplace”. Hay **un** stand-up de cuarenta minutos donde catálogo, checkout, pagos y envíos cuentan el mismo ticket. El “dueño” de cada repo es quien tocó el último PR, no un equipo con on-call.
 
-Los eventos **no sustituyen** al breaker. El cobro sigue siendo síncrono respecto al comprador. Si la pasarela está en 500, reintentar en bucle desde checkout tumba el thread pool y, peor, duplica cargos si no hay idempotencia. El breaker **abre**, el usuario recibe un error controlado o una espera, y el on-call de pagos ve la métrica. Los consumidores asíncronos tienen otra palanca: **dejar de consumir** (pausa de offset) o mandar a DLQ; eso no es un breaker, es backpressure.
+Eso no es un estilo de microservicios. Es un monolito cuyo compilador se sustituyó por la red y por Git.
 
-| Pieza | Qué envuelve el breaker | Qué no |
-|:------|:------------------------|:-------|
-| Checkout → pasarela | Timeout, umbral de fallos, fail-fast | El worker de correo |
-| Checkout → legado | Códigos 5xx, latencia p95 | Caché `stock_snapshots` |
-| Envíos → transportista | Timeouts; semiabierto de madrugada | Append al log interno |
-| Consumidor `OrderPaid` | Opcional hacia su dependencia síncrona | Poll del log (retry/DLQ) |
+**Síntomas que delatan el contraejemplo**
 
-: Dónde sí y dónde no el Circuit Breaker {tbl-colwidths="[28,40,32]"}
+| Síntoma | Qué está pasando de verdad |
+|---------|----------------------------|
+| Un ticket de “cambiar la comisión” abre PRs en siete repos el mismo día | El lenguaje de pedido no está delimitado (Capítulo 3); el corte fue por carpeta o por tabla |
+| El stand-up no puede terminar sin “¿quién despliega primero?” | El release sigue coordinado; la independencia de despliegue es ficticia |
+| Nadie se atreve a fusionar `catalog` si `checkout` no ha pasado CI | Hay un contrato implícito y frágil, no un published language |
+| Los incidentes se diagnostican en un canal único y un runbook único | El on-call no está alineado a servicio; Conway ya ganó |
+| Aparece un repo `marketplace-common` con `Order`, `Listing` y `Money` | El shared kernel se comió los contextos; el Capítulo 3 avisó de este atajo |
+| Cada “servicio” lee la base de otro “por si acaso” | No hay propiedad de datos; hay un monolito distribuido con latencia |
 
-Parámetros que debes escribir en la ADR, no copiar de un tutorial: timeout menor que el del cliente HTTP del comprador; umbral de fallos en una ventana; tiempo en abierto; máximo de pruebas en semiabierto. Combina con **bulkhead**: un pool de conexiones para la pasarela distinto del de catálogo, para que un legado lento no se coma los hilos del listado.
+El daño no es estético. Cada repo añade pipeline, secretos, versión de API y un modo de fallo parcial. Si el cambio de negocio sigue cruzando los veinte, pagas la distribución **sin** comprar autonomía. El tiempo de ciclo empeora: lo que en el modular era un PR con dos CODEOWNERS ahora es una coreografía de merges.
 
-```typescript
-const paymentBreaker = new CircuitBreaker(gateway.charge, {
-  timeoutMs: 2000,
-  failureThreshold: 5,
-  openStateMs: 15000,
-  halfOpenMaxCalls: 1,
-});
+**Por qué ocurre.** A menudo el equipo partió por moda o por un ADR del tipo “best practice microservicios” (el anti-ejemplo del laboratorio del Capítulo 2). Otras veces partió por organigrama técnico: un repo para el equipo de frontend, otro para “APIs”, otro para “datos”. Conway replica esa conversación: si todos hablan en el mismo stand-up, el sistema se comporta como un solo comité, da igual cuántos remotos de Git existan.
 
-async function chargeWithPolicy(cmd: ChargeCommand) {
-  try {
-    return await paymentBreaker.execute(cmd);
-  } catch (err) {
-    if (isOpen(err)) throw new PaymentUnavailable();
-    throw err;
-  }
-}
+**Remedio: no más repos.** El primer movimiento no es crear el repo 21 ni “partir common en tres libs”. Es **devolver límites de dominio y de equipo**:
+
+1. Congela la creación de repositorios. Un servicio nuevo exige mini-ADR (sección 8) y un escenario de calidad.
+2. Dibuja el mapa de contextos del Capítulo 3. Si `Order` vive en `common`, el mapa está mintiendo.
+3. Elige un backlog por contexto candidato, aunque el despliegue siga siendo uno. Un stand-up de checkout no discute el CSS del portal de vendedores.
+4. Donde el límite de datos ya se cumple, puedes **reagrupar** repos hacia el monolito modular: un artefacto, módulos con dientes. Reagrupar no es un fracaso; es alinear despliegue y organización.
+5. Solo cuando un contexto tenga dueño, datos propios y un dolor de la sección 7, extrae **ese** servicio. El dual-run de la sección siguiente asume que ese trabajo previo existe.
+
+```mermaid
+flowchart TB
+  standup[Un stand up]
+  backlog[Un backlog]
+  repoCatalog[Repo catalogo]
+  repoCheckout[Repo checkout]
+  repoPay[Repo pagos]
+  repoCommon[Repo common]
+  sharedDb[(BD compartida)]
+  standup --> backlog
+  backlog --> repoCatalog
+  backlog --> repoCheckout
+  backlog --> repoPay
+  repoCatalog --> repoCommon
+  repoCheckout --> repoCommon
+  repoPay --> repoCommon
+  repoCatalog --> sharedDb
+  repoCheckout --> sharedDb
+  repoPay --> sharedDb
 ```
 
-Fail-fast no es grosería: es no convertir un incidente de la pasarela en un incidente de **todo** el monolito (Capítulo 3, aislamiento de fallo). El Capítulo 5 hablará de timeouts y reintentos también en APIs de producto; aquí el foco es **dependencias de checkout**.
+Lee el diagrama: las flechas de gobierno bajan de un solo stand-up; las de datos convergen en una base y en `common`. Veinte cajas no aparecen porque no hacen falta para ver el acoplamiento. El remedio invierte las flechas: contextos con dueño, y solo entonces, quizá, procesos separados.
 
-## 7. Fallos parciales, reintentos y DLQ
+Ganas escala heterogénea, aislamiento de fallo y autonomía de release. Compras red, observabilidad, contratos versionados, consistencia eventual y una organización capaz de ser dueña de servicios. Sin esa organización, el estilo es teatro.
 
-El modo de fallo por defecto en distribución no es “todo cae”. Es **una pieza no responde y las demás sí**. Checkout cobró; inventario no confirmó; el correo no salió. El diseño que asume “o todo OK o rollback mundial” miente. Opera el caso parcial.
+## 6. Comparativa: despliegue, consistencia, operación, organización
 
-### Timeouts y reintentos
+La tabla no declara un ganador. Declara **qué estás eligiendo** cuando dibujas el espectro.
 
-Toda llamada remota tiene timeout. Sin él, tienes un deadlock de hilos. El reintento **sin jitter** sincroniza a todos los workers contra la pasarela recuperada y la vuelve a tumbar. Política mínima:
+| Dimensión | Monolito | Monolito modular | Microservicios |
+|-----------|----------|------------------|----------------|
+| **Despliegue** | Un artefacto; rollback simple; blast radius grande | Igual de simple en pipeline; módulos permiten tests más localizados | N pipelines; despliegue independiente; rollback parcial y compatibilidad hacia atrás |
+| **Consistencia** | Transacción ACID entre casos de uso | ACID dentro del módulo; entre módulos, disciplina o transacción excepcional | Consistencia eventual; sagas y compensación (Capítulo 5) |
+| **Operación** | Un proceso, una BD, un on-call | Similar; métricas por módulo si las instrumentas | Malla, colas, SLOs por servicio, incidentes parciales |
+| **Organización** | Un backlog; riesgo de cuello de código | CODEOWNERS y APIs internas; equipos pueden paralelizar con un release compartido | Equipos alineados a servicio; contratos entre equipos |
+| **Aislamiento de fallo** | Un memory leak tumba el producto | Un módulo puede degradar lógica, no el proceso | Un servicio cae; el resto sigue si hay degradación diseñada |
+| **Coste de plataforma** | Bajo | Bajo–medio (linters, tests de arquitectura) | Alto (CI, secretos, tracing, malla, datos) |
 
-- Reintenta **errores transitorios** (timeout, 429, 503), no un 400 de esquema.
-- **Backoff** exponencial con jitter.
-- Tope de intentos; después, compensación o DLQ, no un bucle eterno.
-- Reintentar un `POST` de cobro **solo** con idempotency key.
+La mantenibilidad se juega en APIs de módulo, no en “más repos”. La escalabilidad pide partir **el** servicio con escenario de carga, no todos. Observabilidad: en monolito, logs con nombre de módulo; en servicios, traza distribuida o no operas. Cada servicio es un objeto de factura y de atención humana.
 
-El consumidor de log: si `ScheduleShipment` falla por 503 del transportista, no hagas ack del `OrderPaid`. Reintenta. Si falla por “dirección ilegible”, **no** reintentes mil veces: es un mensaje venenoso.
+### Anti-patrones de la comparativa
 
-### Dead letter queue (DLQ)
+- **Monolito distribuido:** N procesos, una BD, un release coordinado: fallos de red sin autonomía.
+- **Nanoservicios:** un servicio por tabla; el coste de contrato supera el dominio.
+- **RPC interno en el modular:** gRPC “para poder extraer” compra distribución sin extraer.
+- **Shared kernel gigante:** `marketplace-common` con entidades de todos los módulos.
+- **Equipos horizontales** (frontend / backend / DBA) dueños de servicios verticales: Conway gana.
 
-Una **DLQ** es el destino de mensajes que superaron reintentos o que no pasan validación. No es una papelera invisible. Es un **inbox de operaciones**: alerta, métrica, herramienta para reinyectar o para compensar a mano.
+Cuando presentes la opción a producto, usa el lenguaje de trade-off del Capítulo 2: “ganamos isolation de cobro; perdemos transacción única y aceptamos una saga de checkout”. Sin alternativa descartada, no hay decisión: hay eslogan.
 
-| Mensaje | Reintentar | DLQ | Acción humana |
-|---------|------------|-----|----------------|
-| 503 de transportista | Sí, con backoff | Tras N intentos | Ver si el proveedor está caído |
-| JSON sin `orderId` | No | Inmediato | Corregir productor; no reinyectar ciego |
-| Pedido ya reembolsado | No (idempotente: ack) | No | Nada |
-| Dirección que el transportista rechaza | No | Sí | Soporte (el actor del C4) corrige y reinyecta |
+## 7. Camino de migración: recortar un servicio, no rehacer el paisaje
 
-Sin alerta, la DLQ es un agujero de consistencia: el comprador pagó y nadie se entera de que envíos no arrancó. Observabilidad (métricas de lag, de tamaño de DLQ, de breaker abierto) es parte del estilo, no un capítulo decorativo posterior.
+El Capítulo 14 cubre modernización de legado, strangler a escala y deuda acumulada. Aquí el alcance es más estrecho: **cómo pasar de un monolito (idealmente ya modular) a extraer uno o dos servicios cuando el dolor es concreto**. No es un programa de “cloud native”. Es un recorte con criterio.
 
-### Degradación explícita
+### Condiciones que justifican extraer
 
-Define qué sigue vivo si falla cada dependiente: catálogo sin ranking personalizado; checkout sin correo (el hecho queda en outbox); checkout **sin** pasarela (no vendas a crédito silencioso). Eso son escenarios de calidad del Capítulo 1, medidos. Un dashboard que dice “degradado: mails” es arquitectura; un timeout de 30 s en la SPA no lo es.
+Extrae cuando **al menos dos** de estas fuerzas empujan y puedes nombrar un escenario de calidad:
 
-## 8. Eventos y el espectro de despliegue
+1. **Escala o recurso distintos.** El índice de búsqueda satura CPU; checkout no. Separar permite hardware o runtime distintos.
+2. **Dominio de fallo distinto.** La pasarela o el SMTP no deben tumbar `placeOrder` más allá de un degradado diseñado.
+3. **Ritmo y equipo distintos.** Un squad de envíos con transportistas y un calendario que no es el de catálogo.
+4. **Restricción de seguridad o cumplimiento.** PCI, secretos de pasarela, residencia de datos.
+5. **El límite modular ya existe y se cumple.** Si aún hay JOIN transversales, extraer copiará el lodazal a la red.
 
-Los eventos no exigen microservicios. Un **monolito modular** gana mucho con outbox interno y un worker: desacopla SMTP y informes sin red entre módulos de negocio. Extraer pagos (Capítulo 3) convierte algunas llamadas in-process en comandos síncronos **más** eventos de integración. El error es fingir distribución **dentro** del mismo proceso (RPC interno) o, al revés, extraer servicios y seguir con doble escritura a una cola “a ojo”.
+Si solo tienes (5) y curiosidad, **no extraigas**. Refuerza el módulo.
 
-Guía corta:
+### Orden de recorte en el marketplace
 
-- Módulos en un proceso: API interna + transacción local; outbox para lo que cruza tiempo (mails, búsqueda).
-- Servicios extraídos: dueño de datos + eventos de integración o API (Capítulo 5) + breaker en lo síncrono + saga donde hay compensación.
-- Legado de inventario: anti-corruption layer; no publiques los eventos **del legado** como si fueran tuyos; traduce a `StockCommitted` propio.
-- Modernizar el maestro de stock o partir el lodazal histórico es Capítulo 11, no una cola nueva.
+Un orden defendible, no único:
 
-**ADR-018 sustituida.** El Capítulo 2 dejó el cobro síncrono y el stock “abierto”. Tras las secciones 1 y 5, el registro vigente es: reservar stock **antes** de capturar; `OrderPaid` (outbox) para correo, envío y comisión. La versión del Capítulo 2 no se borra: queda **sustituida**, con el motivo “el invariante no vender de más no admite aplazamiento opaco”. El laboratorio de abajo te pide reescribir esa ADR.
+1. **Notificaciones** (si aún viven en el request): ensayo barato de operación, bajo valor de negocio.
+2. **Pagos:** PCI, idempotencia, Circuit Breaker hacia la pasarela (Capítulos 1 y 4).
+3. **Envíos:** otro equipo y consistencia eventual natural.
+4. **Catálogo de lectura:** cuando el escenario de rebajas no se resuelva con caché.
+5. **Checkout** permanece en el corazón hasta que el lenguaje de pedido se estabilice.
+
+No extraigas primero el adaptador de inventario **como sistema de registro**. Sigue siendo un anti-corruption layer hacia el legado. El Capítulo 14 hablará de sustituir ese maestro; aquí solo recortas lo que **tú** posees.
+
+```mermaid
+flowchart LR
+  mono[Monolito modular]
+  recorte[Elegir modulo con dolor]
+  contrato[Publicar API o eventos]
+  dual[Doble escritura o facade]
+  extraer[Proceso propio y BD propia]
+  cortar[Apagar camino viejo]
+  mono --> recorte --> contrato --> dual --> extraer --> cortar
+```
+
+### Mecánica breve del recorte (sin el catálogo de strangler)
+
+- **Publica un contrato** (API o evento) que el monolito ya use **dentro** del proceso (el puerto del módulo).
+- **Mueve escrituras** al nuevo almacén; evita dos dueños de `payment_attempts`.
+- **Compatibilidad:** el primer consumidor es el propio monolito.
+- **Corta** el código interno cuando el camino nuevo sea estable. El facade eterno es deuda.
+
+El módulo de pagos pasa a ser un cliente HTTP envuelto en el **Circuit Breaker** del Capítulo 1. Timeouts y reintentos: Capítulo 5. Contratos HTTP y eventos: Capítulo 6. El recorte **cambia el conector**, no el lenguaje de `chargeOrder`.
+
+No reescribas el monolito en una malla el mismo trimestre, ni uses el recorte como disfraz de reescritura (Capítulo 14). Si el problema es el inventario legacy, extraer catálogo no lo arregla.
+
+### Extracción paso a paso: dual-run, cortar el JOIN, publicar el contrato
+
+La sección anterior nombra condiciones y un orden. Esta subsección es el **procedimiento corto** para sacar **un** módulo que ya existe en el monolito modular. No es el strangler del Capítulo 14: allí el sistema de partida es un legado ERP, con maestros ajenos, ventanas de convivencia largas y a menudo un reemplazo de sistema de registro. Aquí el sistema de partida es **tu** monolito, el módulo ya tiene API interna, y el objetivo es un servicio con datos propios. Si el Capítulo 3 no ha nombrado el contexto, no empieces: extraer un límite que no existe copia el lodazal.
+
+Toma como hilo el módulo de **pagos** del marketplace. El puerto `chargeOrder(orderId, amount, idempotencyKey)` ya lo usa checkout in-process. `payment_attempts` ya debería tener un solo escritor. Si checkout todavía hace `JOIN payment_attempts` para pintar “pagado”, el recorte aún no está listo: primero se corta ese JOIN **dentro** del monolito.
+
+**Paso 1 — Publicar el contrato que el monolito ya debería usar.** Escribe el contrato como si el otro lado fuera un equipo distinto: operaciones, errores, idempotencia, qué no incluye. `chargeOrder` no devuelve la fila SQL; devuelve `PaymentResult` (`captured`, `declined`, `unknown`) y un `attemptId`. Versiona el contrato (`v1`). El Capítulo 6 detallará HTTP y eventos; aquí basta con que el contrato no sea el esquema.
+
+**Paso 2 — Cortar el JOIN antes de cortar el proceso.** Sustituye cada lectura cruzada por una llamada al puerto o por un dato que checkout ya guarda (estado de cobro proyectado, `attemptId` opaco). Un test de arquitectura falla si `checkout` importa `payments.tables`. Este paso puede durar más que el despliegue del servicio: es trabajo de modularidad, no de Kubernetes. Mientras el JOIN viva, el dual-run mentirá: el cliente “nuevo” seguirá necesitando la base vieja.
+
+**Paso 3 — Dual-run del cliente, no doble dueño de escritura.** El **cliente** de pagos (el adaptador dentro de checkout) puede llamar un tiempo al módulo in-process y, en sombra, al servicio nuevo, comparando `PaymentResult`. Eso es dual-run de **lectura o de ensayo**. La **escritura** de `payment_attempts` tiene un solo dueño en cada instante: o el módulo o el servicio, nunca los dos aceptando `chargeOrder` de producción. Doble escritura de dinero es un incidente, no una técnica de migración.
+
+```mermaid
+flowchart LR
+  checkout[Checkout cliente]
+  facade[Adaptador dual run]
+  modulo[Modulo pagos]
+  servicio[Servicio pagos]
+  dbOld[(payments en monolito)]
+  dbNew[(BD pagos)]
+  checkout --> facade
+  facade -->|camino vivo| modulo
+  facade -->|sombra o corte| servicio
+  modulo --> dbOld
+  servicio --> dbNew
+```
+
+Durante el dual-run, las discrepancias se registran (`orderId`, `idempotencyKey`, resultado módulo, resultado servicio). Un umbral de discrepancia cero en un ensayo de staging es puerta para el corte. El Circuit Breaker del Capítulo 1 envuelve ya al cliente HTTP: si el servicio nuevo falla en sombra, el camino vivo sigue siendo el módulo.
+
+**Paso 4 — Mover el almacén y el escritor.** Copia o migra `payment_attempts` al almacén del servicio. A partir del corte, el módulo in-process deja de escribir. Checkout solo habla con el adaptador HTTP. Los workers de conciliación leen el servicio, no la tabla vieja. Conserva la tabla vieja en solo lectura un tiempo corto, con fecha de apagado: el facade eterno es deuda (ya lo dijo la mecánica breve).
+
+**Paso 5 — Cortar el camino viejo.** Cuando el dual-run lleva N días sin discrepancia y el runbook de pagos está en el on-call correcto, borra el adaptador in-process. El contrato `chargeOrder` v1 sigue. Checkout no “aprovecha el recorte” para rediseñar el agregado `Order`: eso era trabajo del Capítulo 3 y no se mezcla con el cambio de conector.
+
+**Qué no hacer en estos cinco pasos**
+
+- Extraer “para ir practicando microservicios” sin escenario de PCI, timeout de pasarela u on-call distinto.
+- Empezar por un servicio de repositorios SQL compartido: todos los módulos seguirían coordinando cada migración (el ejemplo C del laboratorio).
+- Dejar que el servicio nuevo lea `orders` con un JOIN “temporal”. Temporal, en datos, suele significar permanente.
+- Aplicar este procedimiento al inventario legacy. Ese maestro no es un módulo tuyo; modernizarlo es el Capítulo 14.
+
+El resultado observable: checkout sigue diciendo `chargeOrder`; pagos tiene proceso, despliegue y base propios; no queda un JOIN de checkout a `payment_attempts`. Si al terminar el dual-run todavía necesitas ese JOIN, no has extraído un servicio: has partido el proceso y dejado el acoplamiento.
+
+## 8. Criterio de decisión: una mini-ADR por límite
+
+Antes de crear un repositorio, escribe cinco líneas (plantilla del Capítulo 1, gobierno del Capítulo 2):
+
+- **Contexto:** rebajas 11.11; el p95 de búsqueda empuja CPU compartida con checkout; el squad de catálogo espera el freeze de pagos.
+- **Decisión:** mantener un solo artefacto; partir esquemas `catalog` y `orders`; extraer **solo** el servicio de pagos en el siguiente trimestre.
+- **Alternativas:** extraer catálogo ahora (descartado: el límite de datos aún comparte `items`); extraer notificaciones primero como ensayo (aceptable en paralelo, bajo riesgo).
+- **Consecuencias:** checkout pierde transacción con cobro; hay que diseñar saga e idempotencia; se gana aislamiento PCI y on-call de pagos.
+- **Estado:** propuesta / aceptada.
+
+Esa ADR es el artefacto que impide la moda. Revisa cada seis meses: si el monolito modular cumple los escenarios, **no hay etapa siguiente obligatoria**.
 
 ## Resumen del capítulo
 
-1. Síncrono y asíncrono se eligen por **respuesta al usuario**, **acoplamiento temporal** e invariantes; no por catálogo de tecnología.
-2. **Comando, evento de dominio, evento de integración y notificación** no son sinónimos; el payload estable es un contrato (Capítulo 5).
-3. **Pub/sub** sirve al fan-out con poca retención; el **log** sirve al replay y a varios consumidores de la misma historia.
-4. Event sourcing es persistencia opcional; se puede ser orientado a eventos con CRUD y outbox.
-5. CAP y PACELC se traducen a políticas de checkout, caché de catálogo y “qué hacemos si el legado no responde”.
-6. La entrega es **al menos una vez**: idempotencia por clave, unicidad en consumidores, orden por clave no global.
-7. El **outbox** elimina la doble escritura; la **saga** coordina transacciones locales con **compensaciones** de negocio, no con undo mágico.
-8. El **Circuit Breaker** del Capítulo 1 envuelve llamadas síncronas a pasarela y legado; los consumidores usan retry, pausa y DLQ.
-9. El fallo **parcial** es el caso normal: timeouts, backoff con jitter, DLQ con alerta, degradación explícita.
-10. Los eventos complementan el espectro del Capítulo 3; no sustituyen dueños de datos ni un plan de modernización (Capítulo 11).
+1. Monolito, monolito modular y microservicios son un **espectro de independencia** (despliegue, fallo, escala, equipo), no un ranking de modernidad.
+2. El monolito encaja cuando el dominio se explora, el equipo es pequeño y las transacciones locales reducen modos de fallo; el riesgo es el **acoplamiento interno**, no el estilo en sí.
+3. Síntomas útiles: deploys temerosos, tests cruzados, modelo de datos global, un hotfix que exige entender tres dominios.
+4. El **monolito modular** conserva un despliegue y exige API interna, datos por módulo, dueño y tests que muerden.
+5. Los **microservicios** se definen por desplegable independiente y **propiedad de datos**; partir por capas técnicas produce un monolito distribuido.
+6. La **Ley de Conway** alinea o sabotea el estilo: veinte repos con un backlog y un stand-up son un monolito distribuido; el remedio es dueño y límite, no más repositorios.
+7. La comparativa se juega en despliegue, consistencia, operación y organización; cada ganancia de aislamiento se paga en plataforma y en consistencia eventual.
+8. El **recorte** extrae un módulo que ya duele, publica un contrato, corta el JOIN y hace dual-run del cliente; no sustituye un programa de modernización del ERP (Capítulo 14).
+9. Extrae cuando coinciden dolor de escala o fallo, equipo distinto y un límite modular real (Capítulo 3); si solo hay curiosidad, refuerza el módulo.
+10. Cada límite nuevo merece una **mini-ADR** con alternativa descartada y consecuencias sobre sagas, PCI o time-to-market.
 
 ## Preguntas de repaso
 
-1. El comprador debe ver “pagado” o “rechazado” antes de cerrar la pantalla. ¿Qué parte del flujo no meterías en una cola y por qué?
-2. Diferencia un **comando** `ChargePayment` de un **evento** `PaymentCaptured`. ¿Quién debería ser el único consumidor del comando?
-3. ¿Cuándo elegirías un log con offset frente a un pub/sub para `OrderPaid`?
-4. En partición con el inventario legado, tu ADR dice “no vender”. ¿Qué vértice de CAP estás priorizando y qué ves en la UI?
-5. ¿Por qué PACELC importa en el listado de catálogo aunque la red esté sana?
-6. Un timeout tras `gateway.charge` no te deja claro si el cobro existió. ¿Qué diseño evita el doble cargo al reintentar?
-7. Dibuja (en prosa o mermaid) el outbox de checkout al marcar `Pagado`. ¿Qué dos escrituras van en la misma transacción?
-8. Compensar un envío ya despachado no es un rollback. ¿Qué implica eso para el orden cobro/stock/envío en la saga?
-9. Nombra los tres estados del Circuit Breaker y un parámetro que documentarías para la pasarela.
-10. Un mensaje en DLQ por JSON inválido y otro por 503 del transportista. ¿Cuál reinyectas y con qué precaución?
+1. ¿En qué se diferencia un límite de **módulo** de una unidad de **despliegue**? Pon un ejemplo con el marketplace.
+2. Nombra tres ventajas concretas de un monolito en el primer año de un producto y una condición bajo la cual dejan de compensar.
+3. Un test de catálogo no arranca sin la pasarela de pago. ¿Qué tipo de acoplamiento es y qué harías la semana siguiente sin extraer un servicio?
+4. ¿Por qué una carpeta `modules/catalog` no basta para hablar de monolito modular?
+5. Diseña la API interna mínima entre checkout y catálogo: tres operaciones, ningún campo de almacenamiento interno.
+6. ¿Qué invariante rompe que envíos haga `UPDATE` sobre la tabla `orders` de otro servicio?
+7. Explica la Ley de Conway con un contraejemplo: veinte servicios y un solo squad. ¿Qué estilo tienes de verdad?
+8. Completa el trade-off: “Extraemos pagos porque… y aceptamos…”.
+9. ¿Qué evidencias pedirías antes de extraer el catálogo y no solo añadir caché (Capítulo 1)?
+10. ¿Qué parte de una migración de legado **no** resolverías con el recorte de este capítulo y dejarías para el Capítulo 14?
 
-## Laboratorio práctico: checkout del marketplace por eventos
+## Laboratorio práctico: partir el marketplace B2C
 
-**Objetivo:** diseñar el flujo de **confirmar pedido** del marketplace B2C (comprador, pasarela, inventario legacy, envío, correo) combinando síncrono, outbox, saga y DLQ, sobre los módulos o servicios que decidiste en el Capítulo 3.
+**Objetivo:** pasar del C4 del Capítulo 1 a un **mapa de módulos** con datos y APIs internas, y decidir **qué extraer** (si algo) con una mini-ADR. El producto sigue siendo el marketplace: compradores, vendedores, pasarela, inventario legacy, soporte.
 
 ### Pasos
 
-1. **Separar el camino del comprador**  
-   Lista qué debe ser síncrono en la petición HTTP (`placeOrder`) y qué puede ser evento posterior. Incluye cobro, reserva de stock, correo, comisión de vendedor y alta de envío.
-
-2. **Contratos**  
-   Redacta 2–3 eventos de integración (`OrderPaid`, `StockCommitted` o `ShipmentScheduled`) en YAML: campos mínimos, `idempotencyKey` o clave natural, versión. Nada de filas SQL internas.
-
-3. **Saga**  
-   Elige orquestación o coreografía (o híbrido: orquestar cobro+stock, coreografiar correo y comisión). Escribe las **compensaciones** reales (reembolso, cancelación de reserva). Si una compensación no existe (paquete ya en camión), cambia el orden de los pasos.
-
-4. **Outbox y consumidores**  
-   Dibuja quién escribe el outbox, quién publica, quién consume. Marca idempotencia en cada consumidor (unique `orderId` en envíos, etc.).
-
-5. **Fallos**  
-   Tabla de cuatro filas: pasarela 503, legado lento, SMTP caído, JSON mal formado. Para cada una: breaker / retry / DLQ / mensaje al comprador. Incluye un Circuit Breaker hacia la pasarela con timeout explícito.
-
-6. **Mini-ADR**  
-   Una decisión: “reserva de stock antes de captura” o “captura y compensación si no hay stock”, con alternativa descartada y efecto en CAP/PACELC.
+1. **Inventario.** Lista 6–10 capacidades (catálogo, carrito, cobro, stock, envío, notificaciones, soporte, comisiones) y agrúpalas en módulos. Marca **adaptadores** a sistemas que no posees (pasarela, inventario legacy).
+2. **Datos.** Por módulo: tablas que escribe y una consulta que hoy es JOIN y mañana será API. Prohibido un `items` universal sin una frase de justificación.
+3. **APIs internas.** 2–4 operaciones públicas por módulo. Checkout no envía correo; pagos recibe `idempotencyKey`; inventario expone `checkAvailability` / `commitReservation`.
+4. **Reglas.** Una regla de CI o CODEOWNERS que falle si `checkout` importa `catalog/internal`.
+5. **Recorte.** Cero o un servicio a extraer en seis meses, con escenario de calidad. Si eliges cero, di qué módulo reforzarías y por qué.
+6. **Mini-ADR.** Cinco campos, una alternativa descartada y el impacto en consistencia (transacción local vs saga, Capítulo 5).
 
 ### Criterios de autoevaluación
 
-- [ ] El comprador no espera el SMTP ni el transportista en la petición de pago.
-- [ ] No hay doble escritura pedido/evento: hay outbox o una transacción equivalente descrita.
-- [ ] Cada consumidor declara clave de idempotencia o unicidad.
-- [ ] Las compensaciones son hechos de negocio, no “undo” de un email.
-- [ ] La tabla de fallos distingue error transitorio, venenoso y degradación visible.
-- [ ] El inventario legacy sigue siendo maestro; no has inventado un event store del legado.
+- [ ] El diagrama de módulos no muestra frameworks internos como si fueran dominio (no hay caja “Redis” como módulo de negocio).
+- [ ] Cada módulo tiene escrituras exclusivas; el inventario legacy está etiquetado como maestro externo.
+- [ ] Las APIs internas caben en una pantalla y no reexportan filas SQL.
+- [ ] Hay al menos una regla de cumplimiento (test de arquitectura, CODEOWNERS o linter) descrita con un ejemplo de PR que rechazaría.
+- [ ] La decisión de extraer o no extraer cita un escenario de calidad y una alternativa descartada.
+- [ ] No has propuesto reescribir el legado de inventario; has dejado ese alcance para modernización.
 
-Entrega sugerida: `imagenes/lab04-checkout-eventos.md` con YAML, mermaid de saga y la ADR.
+Entrega sugerida: `imagenes/lab03-modulos.md` con el mapa Mermaid, la tabla de datos y la ADR.
 
-### Ejemplo trabajado (referencia)
+### Ejemplo A — marketplace B2C
 
-**Síncrono en `placeOrder`:** validar carrito (módulo catálogo, in-process o API), **reservar** en el adaptador de inventario, **cobrar** en pasarela con breaker (timeout 2 s) e idempotency key `order_{id}_charge`, persistir `orders` + outbox `OrderPaid` en una transacción. Respuesta al comprador: pagado o error.
+**Módulos:** `catalog`, `checkout`, `payments`, `inventoryAdapter`, `shipping`, `notifications`, `support`. Un artefacto `marketplace-api` más worker `marketplace-notifier`.
 
-**Asíncrono:** consumidor de notificaciones (correo), consumidor de envíos (`ScheduleShipment`), consumidor de comisiones. Log o cola durable según cuántos consumidores deban hacer replay.
+**Datos:** `catalog` escribe `listings`; `checkout` escribe `orders` y guarda `listing_id` opaco; `payments` escribe `payment_attempts`; `inventoryAdapter` escribe `stock_snapshots` (caché) y llama al legado para reservar.
 
-**Saga (orquestación corta):** si el cobro OK y luego `commitReservation` falla, comando `RefundPayment` (compensación) y estado `ReembolsoPendiente`. No se programa envío. Correo de “no pudimos completar” sale del outbox, no del request.
+**API interna:** `CatalogModuleApi.getPurchasable`, `PaymentsModuleApi.chargeOrder`, `InventoryAdapter.checkAvailability`.
+
+**Recorte:** extraer **pagos** en el siguiente trimestre (PCI, timeouts de pasarela, on-call distinto). No extraer catálogo (el escenario de rebajas se ataca con caché y esquema propio). No extraer inventario (no somos sistema de registro).
 
 ```mermaid
-sequenceDiagram
-  autonumber
-  participant C as Comprador
-  participant Ch as checkout
-  participant Inv as inventoryAdapter
-  participant Pay as pagos
-  participant Ob as outbox
-  participant Ship as envios
-  C->>Ch: placeOrder
-  activate Ch
-  Ch->>Inv: reserve
-  activate Inv
-  Inv-->>Ch: OK
-  deactivate Inv
-  Ch->>Pay: charge con breaker
-  activate Pay
-  Pay-->>Ch: captured
-  deactivate Pay
-  Ch->>Ob: order Pagado + OrderPaid
-  Ch-->>C: 200 pagado
-  deactivate Ch
-  Ob->>Ship: OrderPaid
-  activate Ship
-  Ship->>Ship: insert shipment unique orderId
-  deactivate Ship
+flowchart TB
+  spa[SPA Web]
+  api[marketplace-api]
+  catalog[catalog]
+  checkout[checkout]
+  paymentsMod[payments]
+  inv[inventoryAdapter]
+  pasarela[Pasarela de pago]
+  legado[Inventario legacy]
+  spa --> api
+  api --> catalog
+  api --> checkout
+  checkout --> catalog
+  checkout --> paymentsMod
+  checkout --> inv
+  paymentsMod --> pasarela
+  inv --> legado
 ```
 
-**Fallos:** pasarela 503 → breaker abre, 503 controlado al comprador, sin pedido pagado. SMTP caído → outbox reintenta, comprador ya vio 200. JSON sin `orderId` → DLQ inmediata y alerta. Legado lento → timeout del adaptador, no se cobra.
+**Mini-ADR (extracto):** freeze de checkout al cambiar el conector de la pasarela → servicio `payments` con BD propia; alternativa descartada = seguir con módulo (PCI y secretos); consecuencias = saga e idempotencia (Capítulo 5) en lugar de transacción única.
 
-**Mini-ADR (ADR-018 sustituida):** se reserva stock **antes** de capturar (alternativa descartada: cobro síncrono y reserva asíncrona con compensación, que era la hipótesis provisional del Capítulo 2). Se prioriza consistencia de inventario frente a disponibilidad de checkout cuando el legado no responde. Estado: **aceptada**; la ADR-018 del Capítulo 2 queda en el registro como sustituida, no borrada.
+### Ejemplo B — fintech de billetera
+
+El dominio cambia; el mapa de módulos no. Una billetera digital permite **cargar saldo**, **pagar** a un comercio y **retirar**. Hay un proveedor KYC externo y un procesador de pagos. El invariante de dinero vive en el **ledger**, no en la pantalla de saldo.
+
+**Módulos (un artefacto `wallet-api` más worker de avisos):** `ledger` (asientos, saldo derivado, invariante de partida doble), `kyc` (estado de verificación, límites según nivel), `payments` (intentos contra el procesador, idempotencia), `notifications` (outbox de avisos), `kycAdapter` (ACL hacia el proveedor KYC). El Capítulo 3 pediría primero el lenguaje: asiento, intento de carga, nivel KYC. Sin eso, `kyc` acaba escribiendo el saldo “para desbloquear al usuario”.
+
+**Datos.** `ledger` escribe `ledger_entries` y es el único que puede alterar el saldo. `kyc` escribe `kyc_cases`. `payments` escribe `payment_attempts`. `notifications` escribe `outbox_messages`. Prohibido un `users.balance` que actualicen tres módulos. El proveedor KYC es maestro externo de la evidencia; tú guardas el **resultado traducido**, no el PDF crudo como si fuera el ledger.
+
+**APIs internas.** `LedgerApi.postTransfer(idempotencyKey, debit, credit, amount)`, `KycApi.currentLevel(walletId)`, `PaymentsApi.chargeTopUp(...)`. Pagar a un comercio pide nivel KYC, luego asiento, luego aviso. Notifications no conoce el asiento; reacciona a un hecho interno `TransferPosted`.
+
+**Regla.** CI falla si `notifications` importa `ledger.tables` o si `kyc` ejecuta `UPDATE` sobre saldo.
+
+**Recorte.** En seis meses, extraer **solo** `notifications` como ensayo de operación, o `payments` si el procesador y PCI lo exigen. **No** extraer el ledger: es el núcleo transaccional y el lenguaje de asiento aún se estabiliza. **No** extraer el adaptador KYC como sistema de registro.
+
+**Mini-ADR.** *Contexto:* un pago a comercio hoy actualiza `users.balance` y llama al procesador en el mismo request; un timeout deja saldo y cobro desalineados. *Decisión:* un artefacto; `ledger` dueño de asientos; `payments` dueño de intentos; el saldo de pantalla se lee del ledger. *Alternativa descartada:* extraer ya tres servicios (el equipo es uno; Conway). *Consecuencias:* transacción local entre asiento e intento mientras sigan in-process; si más adelante se extrae payments, hará falta idempotencia y saga (Capítulo 5). *Estado:* aceptada.
+
+El flujo cabe en una frase: la app llama a `wallet-api`; un pago consulta nivel KYC, asienta en el ledger y deja el aviso en el outbox; el adaptador KYC habla con el proveedor; payments habla con el procesador. Nadie más escribe el saldo.
+
+Los artefactos coinciden con el ejemplo A: módulos, escrituras exclusivas, APIs internas, una regla de CI, cero o un recorte, mini-ADR. Cambia el invariante (partida doble frente a “no vender de más”).
+
+### Ejemplo C — anti-ejemplo: extraer el “servicio de repositorios SQL”
+
+**Entrega recibida.** El mapa tiene módulos `controllers`, `services` y `repositories`. La “API interna” es `OrderRepository.save`. El recorte propuesto: un microservicio `sql-repository-service` al que todos los demás llaman para leer y escribir PostgreSQL. El diagrama muestra cinco procesos y un cilindro. La mini-ADR dice: “extraemos la capa de datos para desacoplar y poder escalar la base”. No hay tabla de dueños. `checkout` y `catalog` siguen haciendo JOIN a través del nuevo servicio, que reexporta SQL.
+
+**Por qué suspende.**
+
+1. **Parte por capa técnica, no por dominio.** El Capítulo 3 y la sección 5 de este capítulo lo prohíben: frontend / backend / datos no son bounded contexts. Cada cambio de comisión sigue cruzando controllers, services y el nuevo repo remoto.
+2. **No hay propiedad de datos.** Un servicio dueño de “todo el SQL” es un DBA con latencia. Checkout y catálogo siguen siendo dos escritores lógicos de un modelo compartido.
+3. **El JOIN no se cortó: se hizo remoto.** El dual-run no puede comparar un contrato de negocio porque el contrato es `SELECT`. Cada extracción futura seguirá pidiendo permiso al servicio de repositorios.
+4. **Conway empeora.** Un equipo “de datos” se vuelve el stand-up de todos. Veinte features esperan un cambio de query. Es el contraejemplo de la sección 5, con un repo menos de adorno.
+5. **La ADR no tiene escenario.** “Escalar la base” no dice p95, ni PCI, ni on-call. Extraer repositorios no aísla el fallo de la pasarela.
+
+**Qué entregarías en su lugar.** El ejemplo A o el B: módulos con vocabulario (`ledger`, `checkout`, `payments`), un escritor por tabla, APIs que no reexportan filas, y un recorte de un módulo de dominio si hay dolor. El SQL vive **dentro** del módulo o del servicio dueño, no como producto interno para el resto.
+
+Si tu diagrama tiene una caja “repositorios” o “base de datos” como servicio de negocio, no has partido el monolito: has puesto la misma base detrás de HTTP.
 
 ## Glosario
 
 | Término | Definición breve |
 |---------|------------------|
-| **Ack** | Confirmación del consumidor al broker de que el mensaje se procesó (o se persistió para procesar). |
-| **Backoff** | Espera creciente entre reintentos; con jitter evita tormentas. |
-| **Bulkhead** | Aislar pools de recursos para que un dependiente lento no contamine otros. |
-| **CAP** | En partición, dilema consistencia vs disponibilidad en un almacén de datos. |
-| **Circuit Breaker** | Deja de llamar a un dependiente enfermo; fail-fast y prueba en semiabierto. |
-| **Comando** | Mensaje con destinatario e intención de hacer un cambio. |
-| **Compensación** | Transacción de negocio que revierte el efecto de un paso previo de la saga. |
-| **Coreografía** | Saga donde cada servicio reacciona a eventos, sin director central. |
-| **DLQ** | Cola de mensajes que agotaron reintentos o no son reintentables. |
-| **Evento de integración** | Hecho estable y versionado para otros contextos. |
-| **Idempotencia** | N aplicaciones dejan el mismo estado que una. |
-| **Log de eventos** | Secuencia append-only con offset por consumidor y replay. |
-| **Offset** | Posición de un consumidor en el log. |
-| **Orquestación** | Saga con un coordinador que envía comandos y espera respuestas. |
-| **Outbox** | Tabla transaccional de eventos a publicar; evita doble escritura. |
-| **PACELC** | Extiende CAP: sin partición, dilema latencia vs consistencia. |
-| **Pub/sub** | Fan-out de mensajes a suscriptores; retención típicamente corta. |
-| **Replay** | Volver a leer eventos desde un punto para reconstruir o recuperar. |
-| **Saga** | Secuencia de transacciones locales con compensaciones, sin 2PC. |
-| **Staleness** | Desfase aceptado de una lectura (caché, proyección, réplica). |
+| **Anti-corruption layer** | Adaptador que traduce un legado (inventario) al lenguaje de tu módulo, sin copiar su modelo. |
+| **API interna** | Contrato de un módulo dentro del mismo proceso; no implica HTTP. |
+| **Big ball of mud** | Sistema crecido por parches sin límites; el estilo de despliegue no lo cura. |
+| **Bounded context** | Frontera de lenguaje e invariantes; candidato a módulo o servicio. |
+| **CODEOWNERS** | Mecanismo de revisión por directorio que da dientes al dueño del módulo. |
+| **Conway (ley de)** | El diseño replica las vías de comunicación de la organización. |
+| **Desplegable independiente** | Artefacto que se publica y se revierte sin un release coordinado del resto. |
+| **Dueño de datos** | Único escritor de un conjunto de tablas o de un flujo de eventos. |
+| **Identificador opaco** | Clave de otro módulo guardada sin FK ni JOIN de escritura. |
+| **Límite de módulo** | Restricción de importación, datos y vocabulario dentro de un artefacto. |
+| **Monolito** | Una unidad de despliegue que concentra la lógica de producto. |
+| **Monolito distribuido** | Varios procesos con datos o releases acoplados; se pagan fallos de red sin autonomía. |
+| **Monolito modular** | Un despliegue (o pocos contenedores) con módulos de API y datos propios. |
+| **Monolith first** | Hipótesis de empezar cohesionado hasta ver dolor de dominio y de organización. |
+| **Nanoservicio** | Servicio tan fino que el coste de contrato supera el dominio. |
+| **Propiedad de datos** | Invariante de microservicios: nadie más escribe tu almacén. |
+| **Recorte de servicio** | Extracción de un módulo ya delimitado a un proceso y almacén propios. |
+| **Dual-run** | El cliente ensaya el camino nuevo (a menudo en sombra) mientras el camino vivo sigue; la escritura de registro tiene un solo dueño. |
+| **Shared kernel** | Código o modelo compartido entre contextos; útil en dosis, tóxico en “common.jar”. |
+| **Unidad de despliegue** | Lo que el pipeline publica juntos y el rollback mueve juntos. |
+| **Vocabulario propio** | Nombres e invariantes que no se reutilizan entre módulos (`Listing` vs `Order`). |
 
 ## Lecturas recomendadas
 
-- Martin Kleppmann — *Designing Data-Intensive Applications* (logs, replicación, consistencia en lenguaje de sistemas).
-- Gregor Hohpe, Bobby Woolf — *Enterprise Integration Patterns* (mensajería, pub/sub, comandos, correlación).
-- Chris Richardson — *Microservices Patterns* (outbox, saga, dual write; encaje con el recorte del Capítulo 3).
-- Michael T. Nygard — *Release It!* (Circuit Breaker, timeouts, estabilidad en producción).
-- Vaughn Vernon — *Implementing Domain-Driven Design* (eventos de dominio frente a integración; contextos).
-- Pat Helland — “Life beyond Distributed Transactions” (por qué no hay 2PC de negocio y qué queda: sagas y hechos).
+- Sam Newman — *Building Microservices* (descomposición, datos, operación; contraste honesto con el coste).
+- Sam Newman — *Monolith to Microservices* (patrones de recorte; no sustituye un plan de modernización amplio).
+- Mark Richards, Neal Ford — *Fundamentals of Software Architecture* (estilos, trade-offs, características de arquitectura).
+- Martin Fowler — [MonolithFirst](https://martinfowler.com/bliki/MonolithFirst.html) y notas sobre microservicios (hipótesis, no prohibición).
+- Melvin E. Conway — “How Do Committees Invent?” (origen de la ley de Conway).
+- Brian Foote, Joseph Yoder — “Big Ball of Mud” (cómo se degrada un sistema sin límites).
 
-**Anterior:** [Capítulo 3](capitulo_03.md) — Monolito, monolito modular y microservicios
+**Anterior:** [Capítulo 3](capitulo_03.md) — Diseño de dominio, DDD y límites internos
 
-**Siguiente:** [Capítulo 5](capitulo_05.md) — APIs, integración y ecosistemas
+**Siguiente:** [Capítulo 5](capitulo_05.md) — Arquitecturas orientadas a eventos y sistemas distribuidos

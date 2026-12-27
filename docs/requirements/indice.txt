@@ -7,29 +7,32 @@
 - Cap. 1: Introducción a la arquitectura de software y principios de diseño
 - Cap. 2: Decisiones arquitectónicas, contexto, trade-offs y gobierno
 
-## Segunda parte: Estilos y patrones
-- Cap. 3: Monolito, monolito modular y microservicios
-- Cap. 4: Arquitecturas orientadas a eventos y sistemas distribuidos  
-- Cap. 5: APIs, integración y ecosistemas
+## Segunda parte: Estilos, dominio e integración
+- Cap. 3: Diseño de dominio, DDD y límites internos
+- Cap. 4: Monolito, monolito modular y microservicios
+- Cap. 5: Arquitecturas orientadas a eventos y sistemas distribuidos
+- Cap. 6: APIs, integración y ecosistemas
 
-## Tercera parte: Cloud y operaciones
-- Cap. 6: Arquitectura cloud-native, contenedores y orquestación
-- Cap. 7: Serverless, edge y plataformas para desarrolladores
+## Tercera parte: Datos y plataforma
+- Cap. 7: Arquitectura de datos, persistencia y consistencia
+- Cap. 8: Arquitectura cloud-native, contenedores y orquestación
+- Cap. 9: Serverless, edge y plataformas para desarrolladores
+- Cap. 10: Rendimiento, capacidad y coste
 
 ## Cuarta parte: IA, calidad y seguridad
-- Cap. 8: Arquitecturas para IA, agentes y automatización
-- Cap. 9: DevSecOps, seguridad por diseño y cumplimiento
-- Cap. 10: Observabilidad, confiabilidad y calidad continua
+- Cap. 11: Arquitecturas para IA, agentes y automatización
+- Cap. 12: DevSecOps, seguridad por diseño y cumplimiento
+- Cap. 13: Observabilidad, confiabilidad y calidad continua
 
 ## Quinta parte: Evolución y modernización
-- Cap. 11: Modernización de aplicaciones y gestión de deuda técnica
-- Cap. 12: Casos de uso, decisiones y guía práctica de adopción
+- Cap. 14: Modernización de aplicaciones y gestión de deuda técnica
+- Cap. 15: Casos de uso, decisiones y guía práctica de adopción
 
 ---
 ## Notas de implementación Pandoc+Python
 
 **Raíz del proyecto:** `source/` (capítulos, build, script de generación).  
-**Capítulos:** `source/capitulo_01.md` … `source/capitulo_12.md`  
+**Capítulos:** `source/capitulo_01.md` … `source/capitulo_15.md`  
 **Metadatos:** `source/metadata.yaml` y front matter YAML opcional en cada capítulo  
 **Imágenes:** `source/imagenes/` con rutas relativas desde cada `.md`  
 **CSS:** `source/styles.css` (salida HTML)  

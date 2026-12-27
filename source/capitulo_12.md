@@ -1,389 +1,599 @@
 ---
 chapter: 12
-part: evolucion
+part: ia_calidad_seguridad
 status: complete
 ---
 
-# Cap. 12: Casos de uso, decisiones y guía práctica de adopción
+# Cap. 12: DevSecOps, seguridad por diseño y cumplimiento
 
 ## Objetivos de aprendizaje
 
 Al terminar este capítulo deberías poder:
 
-- Recorrer el cuaderno como un **mapa de decisiones**: de atributos de calidad y C4 (Capítulo 1) hasta modernización (Capítulo 11), sin tratar cada estilo como un destino obligatorio.
-- Aplicar tres **casos trabajados** de un marketplace B2C —MVP, crecimiento y legado con IA— reutilizando ADRs, integración, nube, seguridad y observabilidad ya vistas.
-- Completar un **checklist de adopción** que cubre contexto, atributos, estilo, integración, cloud, seguridad y observabilidad.
-- Presentar la misma decisión en dos relatos: uno para **negocio** (opciones, riesgo, coste de espera) y otro para **operaciones** (SLO, rollback, dual-run).
-- Entregar un **paquete de arquitectura** mínimo (C4, ADRs, SLO, riesgos) sobre un caso propio y cerrar el cuaderno con hábitos de mantenimiento, no con un certificado.
-- **Mantener el paquete vivo**: sustituir ADRs, revisar SLOs y deuda, y no tratar el cierre como un certificado.
+- Explicar **seguridad por diseño** y por qué DevSecOps trata la seguridad como atributo de calidad, no como parche de última hora.
+- Aplicar un **modelado de amenazas STRIDE ligero** al checkout de un marketplace B2C y emparejar cada amenaza con un control y una evidencia.
+- Distinguir **SAST**, **DAST** y **SCA**, y ubicar secretos, firmas e inventario de dependencias en la cadena de suministro de software.
+- Diseñar **identidad**, **mínimo privilegio** y **zero trust** entre servicios del marketplace (usuario, API, worker, pasarela).
+- Relacionar controles arquitectónicos con obligaciones de **PCI DSS** y **GDPR** a alto nivel, sin recetas de evasión ni de almacenamiento inseguro de tarjetas.
+- Producir un modelo de amenazas del checkout con backlog de controles, dueños y criterios de aceptación.
 
-## 1. Cómo usar este cierre: del mapa al caso
+## 1. Seguridad por diseño y DevSecOps
 
-Los once capítulos anteriores no son una escalera hacia microservicios con agentes. Son un **vocabulario para elegir y para decir que no**. El Capítulo 1 pidió escenarios y C4; el 2, gobierno; el 3, honestidad monolito/servicios; el 4, eventos; el 5, APIs; el 6 y el 7, plataforma; el 8, IA con límites; el 9, seguridad; el 10, medida; el 11, deuda sin teatro. Este capítulo **ensambla** esas piezas.
+La **seguridad** es un atributo de calidad (Capítulo 1), no un producto que se “añade” al final. **Seguridad por diseño** significa que las estructuras, los contratos y los flujos de datos se eligen para reducir superficies de abuso, limitar el daño si algo falla y dejar evidencia auditable. DevSecOps no es un equipo aparte que “aprueba” el release: es la práctica de incorporar controles, pruebas y gobierno en el mismo ciclo de diseño, construcción, despliegue y operación.
 
-El error habitual es copiar el diagrama de una conferencia. El movimiento correcto es el inverso: **partir del contexto** y luego abrir el catálogo. Los tres casos son el **mismo** marketplace B2C en tres momentos: las ADR se **sustituyen**, no se acumulan como verdad eterna.
+En un **marketplace B2C** el checkout concentra dinero, identidad, datos de envío y reputación de vendedores. Un fallo de diseño aquí es fraude, filtración, disputa de cobro o incumplimiento. Este capítulo usa el checkout como hilo conductor. Cualquier agente o automatización del Capítulo 11 que toque pedidos, precios o reembolsos hereda las mismas reglas de identidad que un humano de soporte.
 
-```mermaid
-flowchart LR
-  mvp[Caso 1 MVP]
-  crecimiento[Caso 2 crecimiento]
-  legadoIa[Caso 3 legado e IA]
-  paquete[Paquete C4 ADR SLO riesgos]
-  mvp --> paquete
-  crecimiento --> paquete
-  legadoIa --> paquete
-```
+### Qué decide la arquitectura
 
-El artefacto no es un PowerPoint de principios: es un **paquete** de wiki (C4, tres ADR, SLO, riesgos y deuda). La figura lo resume; el laboratorio lo pide entero.
+| Decisión | Ejemplo en el marketplace | Si se pospone |
+|----------|---------------------------|---------------|
+| Dónde viven los secretos | Credenciales de pasarela en un almacén, no en el repositorio | Rotación imposible; filtración en clones y CI |
+| Quién autentica a quién | Usuario frente a API; API frente a Payments con identidad de servicio | Confianza implícita en la red interna |
+| Qué datos nunca entran al sistema | Número de tarjeta solo en la pasarela (tokenización) | Alcance PCI inmanejable |
+| Qué se registra y cuánto tiempo | Auditoría de reembolsos; retención limitada de PII | Incumplimiento GDPR o ceguera forense |
 
-![Figura 12.1 — Tres casos del marketplace alimentan el mismo paquete minimo: vistas C4, ADRs, SLOs y riesgos con rollback.](imagenes/fig12_paquete_arquitectura.svg)
+La arquitectura **restringe** el diseño de seguridad: un callback de pago sin verificar origen no se “arregla” con un firewall; un worker con credenciales de administrador no se “arregla” con un escáner semanal.
 
-### Qué se reutiliza de cada parte del cuaderno
+### Defensa en profundidad, no un control mágico
 
-| Parte | Capítulos | Pregunta que debes poder responder en un caso |
-|-------|-----------|-----------------------------------------------|
-| Fundamentos | 1–2 | ¿Qué atributos, restricciones y decisiones son caras de revertir? |
-| Estilos e integración | 3–5 | ¿Un despliegue o varios? ¿Síncrono, eventos, qué contrato? |
-| Nube y plataforma | 6–7 | ¿Dónde corre, quién opera, qué es exceso de orquestación? |
-| IA, seguridad, calidad | 8–10 | ¿El modelo toca el hilo de compra? ¿Quién autentica? ¿Cómo se ve el fallo? |
-| Evolución | 11–12 | ¿Qué se envuelve, qué se extrae, qué se presenta a negocio y a ops? |
+![Figura 9.1 — Cuatro capas apiladas de defensa del checkout: cumplimiento y evidencia, zero trust entre servicios, shift-left en la cadena de suministro, y seguridad por diseño con STRIDE.](imagenes/fig09_defensa_checkout.svg)
 
-Si una decisión no señala un escenario de calidad (Capítulo 1) y una consecuencia operativa (Capítulo 10), es una preferencia estética.
+Ninguna capa basta sola. STRIDE dice *qué* proteger; el shift-left reduce defectos; zero trust limita el movimiento entre servicios; el cumplimiento exige evidencia. Si una capa falla, las otras degradan de forma segura: fallar cerrado en cobros.
 
-Quien ya hizo los laboratorios anteriores puede reutilizarlos: el C4 y la mini-ADR del Capítulo 1 son el caso 1; el dolor de acoplamiento del 3 dispara el caso 2; el inventario evaluado en el 11 desbloquea el caso 3. No hace falta un sistema nuevo: hace falta **actualizar el paquete** cuando cambia el momento.
+### Principios de diseño (defensivos)
 
-## 2. Caso 1: MVP de marketplace como monolito modular
+- **Mínimo privilegio**: cada identidad (persona, servicio, job de CI) obtiene solo las acciones necesarias, durante el tiempo necesario.
+- **Fallar de forma segura**: si la pasarela no responde, no se confirma el pedido como pagado; se usa el Circuit Breaker del Capítulo 1 y un estado explícito `payment_pending`.
+- **Minimizar superficie**: menos endpoints públicos, menos datos almacenados, menos librerías, menos secretos de larga vida.
+- **Verificar en el borde y en el destino**: el API Gateway aplica política; el servicio de checkout vuelve a comprobar identidad y monto; no se confía en un único filtro.
+- **Evidencia**: lo que no se puede demostrar (quién cambió un precio o reembolsó) no se audita ni se disputa con el banco.
 
-**Situación.** Cinco personas, un trimestre, marketplace B2C: catálogo de vendedores invitados, carrito, checkout con pasarela, cuentas. El inventario del operador (Capítulo 1) no se sustituye. Comisión y devoluciones aún se exploran.
+## 2. Modelado de amenazas STRIDE ligero
 
-**Fuerzas.** Time-to-market, un equipo, legado, nube pequeña, sin guardia 24/7. Mandan **cambiabilidad**, **seguridad básica de pagos** y un checkout predecible en el happy path — no “escala infinita”.
+**STRIDE** (Microsoft) agrupa amenazas en seis categorías: *Spoofing* (suplantación), *Tampering* (manipulación), *Repudiation* (repudio), *Information disclosure* (divulgación), *Denial of service* (denegación de servicio) y *Elevation of privilege* (elevación de privilegios). Aquí se usa de forma **educativa y ligera**: qué puede salir mal en el diseño y qué control lo mitiga. No es un catálogo de ataques ni un ejercicio de evasión.
 
-### Estilo y estructura (Capítulos 1 y 3)
-
-**Monolito modular**: API, SPA, PostgreSQL, worker de correos. Módulos `catalog`, `checkout`, `identity`, `stock` (puerto al legado). El Capítulo 3 dice cuándo extraer un servicio; aquí **no duele**: un pipeline, un pager, un modelo que aún se mueve. YAGNI (Capítulo 1): un *outbox* local basta, no un bus.
+### Flujo a proteger: checkout del marketplace
 
 ```mermaid
 flowchart LR
   comprador[Comprador]
-  vendedor[Vendedor]
   spa[SPA Web]
-  api[API modular]
-  db[(PostgreSQL)]
+  api[API Checkout]
+  pagos[Pasarela de pago]
+  pedidos[(Pedidos)]
+  cola[Cola de eventos]
   worker[Worker notificaciones]
-  pasarela[Pasarela de pago]
-  legado[(Inventario legado)]
   comprador --> spa --> api
-  vendedor --> spa
-  api --> db
-  api --> worker
-  api --> pasarela
-  api --> legado
+  api --> pagos
+  api --> pedidos
+  api --> cola --> worker
 ```
 
-SOLID en los puertos de stock y pagos, no en una jungla de factorías. El C4 de contexto es el del laboratorio del Capítulo 1; los contenedores añaden el worker que el checkout no debe bloquear.
+Activos: sesión, carrito y precios, intención de cobro, token de pago (no el PAN), pedido, eventos `OrderPlaced` / `PaymentConfirmed`, PII de envío e identidad del vendedor.
 
-### Integración, plataforma, seguridad y medida
+Workshop ligero: dibuja límites de confianza; por cada flecha pregunta las seis letras de STRIDE en lenguaje de negocio; empareja control y evidencia; prioriza por dinero, PII y disponibilidad; convierte el resultado en backlog con dueño.
 
-Pasarela síncrona con idempotencia (Capítulo 5). Stock en checkout y caché de listados con frescura de un minuto (mini-ADR del Capítulo 1). Si el cobro entra y el legado falla: soporte y un job de compensación, no una saga heroica (Capítulo 4).
+### Mapa STRIDE del checkout (educativo)
 
-Contenedores gestionados o dos máquinas bien respaldadas bastan (Capítulos 6 y 7). Kubernetes es exceso si nadie opera el plano de control. Serverless en el worker de correo, no en el checkout si el cold start rompe el p95. Un pipeline que prueba y despliega el monolito es la plataforma; una malla no.
+| STRIDE | Pregunta de diseño | Amenaza típica (qué tememos) | Control de diseño | Evidencia |
+|--------|--------------------|------------------------------|-------------------|-----------|
+| **S** | ¿Quién afirma ser el comprador o la pasarela? | Sesión robada; callback que no proviene de la pasarela | Autenticación fuerte; firma o autenticación mutua del webhook; caducidad de sesión | Logs de auth sin secretos; rechazo de callbacks no firmados |
+| **T** | ¿Qué datos puede alterar un cliente o un intermediario? | Total del carrito manipulado; precio de listado alterado en tránsito | Recalcular totales en servidor; precios desde catálogo de confianza; idempotencia del cobro | Hash o versión del carrito; registro del monto enviado a la pasarela |
+| **R** | ¿Podemos demostrar quién hizo qué? | “Yo no autoricé el reembolso”; disputa de cobro sin rastro | Auditoría inmutable de cobros y reembolsos; correlación con `orderId` | Traza y log de auditoría (Capítulo 13) |
+| **I** | ¿Qué datos sobran en logs, backups o respuestas? | Dirección y teléfono en logs de error; ficha de cliente en un evento público | Minimización; mascarado en logs; cifrado en tránsito y en reposo; tópicos de eventos con clasificación | Revisión de esquemas de log y de eventos |
+| **D** | ¿Qué saturación tumba el checkout? | Reintentos agresivos al cobro; cola llena; dependencia lenta | Timeouts, Circuit Breaker, cuotas, degradación (catálogo sí, cobro no) | SLI de disponibilidad y latencia (Capítulo 13) |
+| **E** | ¿Un rol de soporte o un servicio puede hacer de más? | Agente de soporte liquida a otra cuenta; worker publica precios | RBAC; identidad de servicio; separación de entornos; aprobación dual en reembolsos altos | Revisión de roles; alertas de acciones privilegiadas |
 
-AuthN de compradores, secretos de pasarela fuera del repo, SPA sin acceso al legado (Capítulo 9). Logs, SLO grosero de checkout y runbook de “la pasarela no responde”, más el circuit breaker del Capítulo 1. El *error budget* sofisticado puede esperar (Capítulo 10).
+La tabla se **mantiene viva** cuando cambia el flujo: un agente de IA (Capítulo 11), una app móvil o un nuevo procesador de pago.
 
-### Decisiones que se registran (Capítulo 2) y deuda que se acepta (Capítulo 11)
+### Límites de confianza y datos que no deben cruzarlos
 
-| ADR | Decisión | Alternativa descartada | Deuda aceptada |
-|-----|----------|------------------------|----------------|
-| ADR-01 | Monolito modular, un despliegue | Microservicios por módulo | Acoplamiento de release; se revisa si hay segundo equipo |
-| ADR-02 | PostgreSQL único con esquemas por módulo | Base por contexto desde el día uno | Riesgo de atajos JOIN entre módulos |
-| ADR-03 | Stock vía `StockPort` al legado | Reescribir inventario | Interés de latencia y de conocimiento del SOAP |
+El navegador no es confiable para precios, stock ni autorización de cobro. El catálogo no debe poder confirmar un pago. El marketplace **no** persiste el PAN ni datos de autenticación de la tarjeta; el token de cobro sí puede vivir en el dominio de pedidos.
 
-Éxito = **lanzar** con ADR. Fracaso = módulos “listos para extraer” sin escenario de calidad del checkout.
+```typescript
+type ThreatItem = {
+  id: string; // p.ej. CHK-T-01
+  stride: "S" | "T" | "R" | "I" | "D" | "E";
+  asset: string;
+  threat: string;
+  control: string;
+  evidence: string;
+  owner: string;
+};
+```
 
-## 3. Caso 2: marketplace en crecimiento (extracción selectiva)
+Cada ítem es una mini-ADR de seguridad: identificador, dueño y evidencia. El Capítulo 2 formaliza el gobierno.
 
-**Situación.** Dieciocho meses después hay tres equipos (catálogo, pedidos, crecimiento). Una promoción de portada tarda semanas porque comparte pipeline y base con el checkout. El inventario sigue. Aparecen filtros pesados y vendedores más autónomos.
+## 3. Shift-left: SAST, DAST, SCA y cadena de suministro
 
-**Fuerzas.** Dolor de **acoplamiento de equipos y de despliegue** (Capítulo 3), picos de lectura e integración que ya no cabe en un CSV. No es el lema “ya tocan microservicios”: catálogo no puede publicar sin el freeze de pagos.
+**Shift-left** adelanta comprobaciones al diseño y al pipeline. No sustituye el modelado de amenazas: un escáner no detecta “el total se calcula en el cliente”. Sí reduce defectos evidentes, dependencias con aviso público, secretos en git e imágenes sin procedencia.
 
-Se extrae lo que cambia por **otra razón** y tiene contrato estable: lecturas de catálogo (índice, caché, evento `ProductPublished`, Capítulo 4); un **gateway** o BFF (Capítulo 5) para vendedores; el worker si aún comparte CPU con el cobro. No se extrae checkout “por simetría” ni se parten cinco bases el mismo trimestre (Capítulos 3 y 11). El strangler cubre **listado y búsqueda**, no la reserva.
+```mermaid
+flowchart LR
+  diseno[Diseno y STRIDE]
+  codigo[Codigo]
+  ci[CI]
+  sast[SAST]
+  sca[SCA]
+  imagen[Imagen firmada]
+  staging[Staging DAST]
+  prod[Produccion]
+  diseno --> codigo --> ci
+  ci --> sast
+  ci --> sca
+  ci --> imagen --> staging --> prod
+```
+
+### SAST, DAST y SCA
+
+| Práctica | Qué examina | Cuándo encaja | Límite (no es magia) |
+|----------|-------------|---------------|----------------------|
+| **SAST** (*Static Application Security Testing*) | Código y configuración sin ejecutar | Pull request y rama principal | Falsos positivos; no ve el sistema ensamblado ni la pasarela real |
+| **DAST** (*Dynamic Application Security Testing*) | Aplicación en ejecución (staging) | Tras desplegar un entorno cercano a producción | No cubre lógica de negocio (precios, idempotencia) si no hay casos de prueba |
+| **SCA** (*Software Composition Analysis*) | Dependencias y licencias | Cada build; alerta continua | No evalúa si *usas* bien la librería; sí avisa de versiones con aviso conocido |
+
+SAST encaja en validación de entradas y tokens. DAST se ejecuta en staging con datos sintéticos, **nunca** contra la pasarela de producción ni tarjetas reales. SCA cubre el SDK de pagos y el framework HTTP: un SDK desactualizado es riesgo de cadena de suministro.
+
+### Cadena de suministro de software
+
+El artefacto de producción debe ser **trazable** (commit, pipeline, dependencias). Prácticas de diseño:
+
+- **Lockfiles** y builds reproducibles: `package-lock.json` o equivalente en CI, no “latest” en producción.
+- **SBOM** (*Software Bill of Materials*): inventario de componentes para responder “¿nos afecta este aviso?” en horas, no en semanas.
+- **Imágenes firmadas** y registro interno: el clúster admite solo artefactos firmados por el pipeline, no imágenes improvisadas.
+- **Mínimo en la imagen**: sin compiladores ni secretos de desarrollo; usuario no root.
+- **Proveedores**: SDK de pagos, IdP y correo son cadena. Contratos y procedimiento de incidente existen *antes* del primer cobro.
+
+El **CI** también es identidad privilegiada: mínimo privilegio, secretos de corta vida y pipelines de PR distintos de los de release. Un gate mínimo, sin vendor concreto:
+
+```yaml
+# .github/workflows/security-gate.yml (extracto conceptual)
+name: security-gate
+on: [pull_request]
+jobs:
+  supply-chain:
+    steps:
+      - uses: actions/checkout@v4
+      - name: secret-scan
+        run: gitleaks detect --no-git --redact
+      - name: sca
+        run: npm audit --audit-level=high
+      - name: sast-checkout
+        run: semgrep --config p/owasp-top-ten src/checkout
+```
+
+El umbral es de **arquitectura**: `high` en SCA del SDK de pagos falla el merge; un hallazgo *info* en un linter de estilo no. El laboratorio (paso de evidencias) debe poder señalar este YAML o uno equivalente.
+
+### Secretos
+
+Un secreto (API de pasarela, firma de webhooks, credencial de BD) no pertenece al repositorio ni a la wiki. Diseño esperado:
+
+- Almacén de secretos (servicio gestionado o bóveda) con auditoría de acceso.
+- Inyección en tiempo de ejecución (variable de entorno o montaje), no en la imagen.
+- Rotación periódica y procedimiento de rotación de emergencia.
+- Distintos secretos por entorno (staging no habla con la pasarela de producción).
+- Detección en CI: si un secreto aparece en el diff, el gate **falla** el build; se considera comprometido y se rota.
+
+```typescript
+interface SecretStore {
+  get(name: string): Promise<string>;
+}
+
+class PaymentClient {
+  constructor(private secrets: SecretStore) {}
+  async charge(orderId: string, amount: Money) {
+    const apiKey = await this.secrets.get("PAYMENTS_API_KEY");
+    return this.http.post("/charges", { orderId, amount }, { apiKey });
+  }
+}
+```
+
+El dominio depende de un puerto `SecretStore`, no de un `.env` copiado entre laptops (inversión de dependencias, Capítulo 1).
+
+### Rotación con evidencia en CI
+
+La rotación periódica y la de emergencia ya están en la lista. Lo que convierte esa lista en DevSecOps es la **evidencia**: un auditor, o el propio equipo el lunes después de un incidente, debe poder señalar un artefacto de CI, no un recuerdo de Slack.
+
+Diseño de rotación defendible, sin recetas de ataque:
+
+1. **Dos generaciones vivas un intervalo corto.** El almacén guarda `PAYMENTS_API_KEY` actual y, durante la ventana, la anterior. Checkout acepta verificar webhooks con ambas firmas mientras la pasarela termina de propagar. Al cerrar la ventana, la generación vieja se revoca. Así se rota sin una caída de cobros y sin dejar la clave vieja un año.
+2. **Dueño y cadencia escritos.** Cada secreto tiene dueño (Payments), cadencia (p. ej. 90 días) y procedimiento de emergencia (filtración, persona que deja el equipo, hallazgo en git). La cadencia es un control; el número concreto lo fija el riesgo y el contrato de la pasarela.
+3. **CI como testigo, no como almacén de larga vida.** El *pipeline* de release obtiene un secreto de corta vida o un rol federado; no clona la clave de producción a una variable de grupo eterna. Staging y producción usan secretos distintos: un job de PR no puede leer `PAYMENTS_API_KEY` de prod.
+4. **Gates que dejan rastro.** El mismo workflow de la sección 3 falla si `gitleaks` (o equivalente) ve un secreto en el diff. Tras un hallazgo, el runbook es: revocar, rotar, invalidar sesiones derivadas, y **volver a pasar** el gate en el commit de remediación. Reescribir el historial no sustituye la rotación: el valor ya se considera comprometido.
+5. **Evidencia mínima archivable.** Por cada rotación: identificador del secreto (nunca el valor), fecha, actor (job o persona), ticket o incidente, resultado del gate de secretos en verde, y comprobación de que checkout cobró un pedido de prueba en staging con la generación nueva. El Capítulo 13 correlacionará esa fecha con errores de webhook: un pico de callbacks rechazados el día de la rotación es un fallo de la ventana de dos generaciones, no “la pasarela va mal”.
+
+```yaml
+# extracto: evidencia de rotacion, no el valor del secreto
+rotation:
+  secretId: payments-api-key
+  environment: production
+  rotatedAt: "2026-12-20T09:14:00Z"
+  actor: job/rotate-payments
+  previousGenerationRevoked: true
+  ci:
+    secretScan: pass
+    stagingChargeSmoke: pass
+```
+
+Un párrafo de política basta en la mini-ADR: “los secretos de pasarela rotan cada 90 días y en menos de 1 h tras un hallazgo en CI; la evidencia es el log del almacén más el gate en verde; staging no comparte clave con producción”. Sin esa frase, “usamos una bóveda” no se puede auditar.
+
+## 4. Identidad, mínimo privilegio y separación de roles
+
+Identidad responde “quién es”. Autorización responde “qué puede hacer”. En el marketplace hay **tres familias** de identidades que no deben mezclarse:
+
+| Familia | Ejemplos | Autorización típica |
+|---------|----------|---------------------|
+| **Personas** | Comprador, vendedor, agente de soporte, finanzas | OIDC / sesión; RBAC o ABAC; MFA en roles privilegiados |
+| **Servicios** | API Checkout, worker de notificaciones, servicio de catálogo | Identidad de workload (certificado, cuenta de servicio); alcances mínimos |
+| **Automatización** | Pipeline de CI, job de rotación, agente interno (Capítulo 11) | Credenciales de corta vida; entornos separados; sin acceso interactivo a producción |
+
+### Comprador y sesión
+
+El comprador se autentica frente a un IdP; el checkout **no** reimplementa contraseñas si ya existe uno. Tokens de corta vida; cierre de sesión en servidor. El servicio verifica firma, audiencia e emisor. Autorizar un pedido contra el dueño: “conocer el UUID” no es autorización.
+
+### Soporte y privilegio humano
+
+Soporte ve un pedido para resolver una incidencia; no exporta el censo de clientes ni lanza liquidaciones masivas:
+
+- Roles estrechos (`support.read_order`, `support.refund_limited`).
+- Reembolsos por encima de un umbral con segundo aprobador (finanzas).
+- Sesiones de soporte auditadas y con motivo de acceso (justificación).
+- Entorno de producción no se usa como “para probar”.
+
+Elevar privilegios “un rato” con un rol compartido (`admin` / `root`) es el anti-patrón que STRIDE etiqueta como **E**.
+
+### Identidad de servicio y mínimo privilegio
+
+El worker de correo no consulta la pasarela ni escribe precios; el catálogo no confirma cobros. En la nube: roles IAM o cuentas de servicio ligadas al workload, no una clave de administrador en un ConfigMap.
+
+```typescript
+interface Authorizer {
+  allow(principal: Principal, action: string, resource: string): boolean;
+}
+
+// Checkout puede crear PaymentIntent; Catalog no
+const policy = [
+  { principal: "service:checkout", action: "payments:CreateIntent", resource: "payments:*" },
+  { principal: "service:catalog", action: "catalog:ReadOffer", resource: "offers:*" },
+];
+```
+
+El **mínimo tiempo** también cuenta: tokens de servicio de minutos, no de años. Certificados rotados. Jobs de CI que publican la imagen de checkout no despliegan el clúster de pagos.
+
+## 5. Zero trust entre servicios
+
+**Zero trust** (NIST SP 800-207, a alto nivel): la red interna no es un recinto de confianza. Cada petición se autentica, se autoriza y se cifra, venga del SPA o de otro servicio. No es un producto único; es política en gateway, malla o librería común.
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant Spa as SPA
-  participant Gw as API gateway
-  participant Cat as Catalogo lecturas
-  participant Mono as Monolito pedidos
-  participant Bus as Bus de eventos
-  rect rgb(214, 228, 240)
-    Note over Spa,Cat: lecturas extraidas
-    Spa->>Gw: GET listado
-    activate Gw
-    Gw->>Cat: busqueda
-    activate Cat
-    Cat-->>Gw: resultados
-    deactivate Cat
-    Gw-->>Spa: listado
-    deactivate Gw
-  end
-  rect rgb(232, 238, 244)
-    Note over Spa,Bus: checkout en el monolito
-    Spa->>Gw: POST checkout
-    activate Gw
-    Gw->>Mono: crear pedido
-    activate Mono
-    Mono->>Bus: OrderPlaced
-    Bus-->>Cat: invalidar cache
-    Mono-->>Gw: 201
-    deactivate Mono
-    Gw-->>Spa: pedido creado
-    deactivate Gw
-  end
+  participant Gw as API Gateway
+  participant Ch as Checkout
+  participant Pay as Payments
+  Spa->>Gw: peticion con token de usuario
+  activate Gw
+  Gw->>Gw: valida identidad y politica
+  Gw->>Ch: reenvio con identidad de servicio
+  activate Ch
+  Ch->>Pay: mTLS y alcance minimo
+  activate Pay
+  Pay-->>Ch: token de cobro
+  deactivate Pay
+  Ch-->>Gw: pedido confirmado
+  deactivate Ch
+  Gw-->>Spa: 200
+  deactivate Gw
 ```
 
-Eventos *at-least once* e idempotencia en catálogo. Consistencia eventual en el listado (caché del Capítulo 1). Checkout sigue síncrono; una saga pedido-stock-pago solo si negocio acepta estados visibles.
+### Controles entre servicios del marketplace
 
-Catálogo escala distinto (Capítulo 6); CDN (Capítulo 7) para assets y listados cacheables. Identidad de servicio (Capítulo 9): el gateway no convierte el token de comprador en admin del índice. SLO **separados** (Capítulo 10): el listado puede degradarse sin tumbar el cobro.
+- **mTLS** o identidad de workload equivalente entre Checkout y Payments: el servidor verifica el cliente, no solo el cliente verifica el certificado del servidor.
+- **Autorización en destino**: Payments rechaza `CreateIntent` si el llamante no es Checkout, aunque el paquete haya llegado por la red correcta.
+- **Sin “red plana”**: políticas de red que solo permiten los flujos del diagrama; el worker de notificaciones no alcanza la pasarela.
+- **Propagación de identidad de usuario** como *claim* firmado, no como cabecera editable `X-User-Id`.
+- **Gateway como punto de política** para el norte (comprador), no como único control: el sur (pasarela, cola) tiene los suyos.
 
-El registro del Capítulo 11 gana dual-run, flags y JOIN prohibidos. Cada extracción lleva ADR con retiro del camino viejo. Un `ProductPublished` sin esquema (Capítulo 5) es deuda de integración, no un detalle de Kafka.
+Zero trust no es autenticar cada consulta a la base con el usuario final. Significa que Checkout no confía en “viene de la VPC” para hablar con Payments.
 
-Producto: “catálogo publica en el día y checkout no hereda sus incidentes”. Operaciones: “dos SLO, DLQ, rollback al monolito”.
+### Relación con resiliencia
 
-## 4. Caso 3: legado más IA (inventario, búsqueda y soporte)
+Timeouts, reintentos y Circuit Breaker (Capítulo 1) limitan saturación. Un breaker abierto hacia la pasarela **falla de forma segura**: no marca el pedido como pagado, emite `PaymentFailed` (Capítulo 5) y deja el cobro recuperable. Un error no se convierte en cobro duplicado ni en pedido regalado. La idempotencia (`Idempotency-Key` u `orderId`) cubre integridad (T de STRIDE); medir duplicados es del Capítulo 13.
 
-**Situación.** El strangler de lecturas del Capítulo 11 está en marcha. Soporte se ahoga en políticas, stock y correo de vendedores. Producto pide asistente y búsqueda “inteligente”. Alguien quiere un LLM en el checkout.
+## 6. Cumplimiento del marketplace: pagos y datos personales
 
-**Fuerzas.** El inventario es **restricción**. Hay PII en soporte. La calidad del modelo incluye alucinación, no solo latencia. El Capítulo 8 trata la IA como contenedor con contratos, no como magia.
+El cumplimiento se **diseña**, no se copia de un PDF. PCI DSS y GDPR son aquí restricciones arquitectónicas (Capítulo 1), a **alto nivel**. No hay recetas para eludir auditorías ni para almacenar tarjetas “con cifrado casero”.
 
-### Dónde sí (y dónde no)
+### PCI DSS (pagos) — lo que la arquitectura debe decidir
 
-| Flujo | IA | Motivo |
-|-------|----|--------|
-| Búsqueda semántica de catálogo | Sí, fuera del cobro | Mejora descubrimiento; se puede degradar a índice clásico |
-| Asistente de soporte con RAG sobre políticas e historial permitido | Sí, con citas y humano en el bucle | Reduce cola; no ejecuta devoluciones solo |
-| Recomendación asíncrona | Opcional | Worker; no bloquea p95 |
-| Checkout, precio, reserva de stock | No | Atributos de corrección y de auditoría; el legado no es un prompt |
+PCI DSS aplica si se almacenan, procesan o transmiten datos de tarjetahabientes. La decisión clave suele ser **no entrar en el alcance innecesario**:
 
-El inventario es **fuente de hechos**. El read model del Capítulo 11 alimenta disponibilidad; el LLM no declara stock. Si el asistente dice “hay 3 unidades”, lee `StockPort`, no un párrafo generado.
+- El comprador introduce los datos de tarjeta en un formulario o componente **de la pasarela** (redirección, campos hospedados, tokenización). El marketplace recibe un **token** o identificador de cobro, no el PAN ni el código de seguridad.
+- El backend de checkout envía importe, moneda, `orderId` e identidad ya autenticada; nunca persiste el número de tarjeta, ni en logs, ni en eventos, ni en volcados de error.
+- Segmentación: los servicios que *sí* hablan con la pasarela (Checkout, un adaptador Payments) se separan de catálogo, marketing y analítica. Menos sistemas en el entorno de datos de tarjetahabientes, menos alcance.
+- Acceso: nadie del equipo de soporte “consulta la tarjeta”. No hay pantalla para eso porque el dato no existe en el sistema.
+- Evidencia: registros de quién desplegó Payments, quién rotó la clave de API, quién cambió el endpoint de webhook.
 
-Contenedores nuevos (Capítulos 5 y 8): **retrieval** (políticas, FAQ, tickets clasificados), **orquestador** con herramientas `getOrder`, `getStock`, `searchPolicy`, y trazas de conversación. El orquestador llama APIs; no abre SQL al monolito. El agente usa el rol de soporte, no un superusuario. Escrituras, denylist hasta que haya aprobación. Observabilidad (Capítulo 10): documento citado, escalado a humano, SLO de “respuesta con cita”. Seguridad (Capítulo 9): clasificar antes de indexar; enmascarar PII; contrato si hay modelo externo. Regla de adopción: **herramientas estrechas, hechos por API, humano para efectos de negocio**.
+Procesar PAN en origen propio dispara el alcance PCI (red, cifrado, monitoreo, proveedores): es una restricción de negocio, no un truco de implementación. Este cuaderno asume tokenización y pasarela externa.
 
-El caso **depende** del Capítulo 11: sin facade, el asistente inventa stock o se acopla al SOAP. Sin SLO, no se distingue fallo de modelo y fallo de legado.
+### GDPR y datos personales — lo que la arquitectura debe decidir
 
-- *Contexto*: cola de soporte, legado opaco, presión por “poner IA”.
-- *Decisión*: RAG de políticas y herramientas de lectura; búsqueda semántica; nada de LLM en checkout.
-- *Alternativas*: chatbot genérico; agente con permiso de reembolso.
-- *Consecuencias*: corpus sucio (deuda de datos); error budget de calidad de respuesta; el inventario sigue maestro.
+El marketplace trata datos de compradores y, a menudo, de vendedores: identidad, dirección, historial de pedidos, soporte. GDPR (y normas afines) impone principios que se traducen en estructuras:
 
-Deuda nueva: corpus sin dueño, prompts en un wiki, tokens sin presupuesto, pausar el strangler “porque ahora hay IA”. El Capítulo 2 debe impedir que el hype cancele el retiro del SOAP.
+| Principio | Consecuencia de diseño |
+|-----------|------------------------|
+| Minimización | No copiar el pedido completo a cada evento ni a cada réplica analítica |
+| Limitación de finalidad | Un pipeline de marketing no reutiliza direcciones de envío sin base jurídica |
+| Exactitud | El perfil de cuenta es la fuente; copias tienen TTL o invalidación |
+| Limitación de conservación | Retención por tipo de dato (pedido fiscal vs. logs de depuración) |
+| Integridad y confidencialidad | Cifrado en tránsito; acceso con identidad; clasificación de tópicos |
+| Derechos de la persona | Poder **exportar** y **borrar o anonimizar** de forma transversal |
+
+Derechos de acceso y supresión exigen un **inventario de almacenes** (pedidos, búsqueda, backups, data lake, correo, pasarela). Sin inventario, el “derecho al olvido” es teatro. El proceso orquesta anonimizar el perfil, conservar el pedido si hay obligación fiscal, pedir borrado al procesador según contrato y registrar la operación.
+
+El marketplace suele ser **responsable** del tratamiento de la cuenta; la pasarela, **encargada** o responsable independiente según contrato. El código debe no enviar más PII de la necesaria para el cobro. No se documentan técnicas para eludir auditorías ni “anonimizar” con hashes reversibles: se cumple el espíritu de la norma (el Capítulo 15 retoma adopción).
+
+### Inventario de datos personales y retención
+
+Los principios de la tabla anterior se quedan en póster si no hay un **inventario de campos**. El laboratorio pide activos; esta subsección baja al dato concreto del marketplace. La base legal se nombra **a alto nivel** (ejecución de contrato, obligación legal, interés legítimo, consentimiento). El detalle jurídico lo cierra asesoría; la arquitectura decide finalidad, TTL, minimización y dónde **no** se copia el campo. No hay recetas para alargar plazos ni para disfrazar un tratamiento.
+
+| Campo | Dónde vive | Finalidad | TTL / retención (didáctico) | Base legal (alto nivel) | Minimización |
+|-------|------------|-----------|-----------------------------|-------------------------|--------------|
+| Email de cuenta | Perfil / IdP | Login, avisos transaccionales del pedido | Vida de la cuenta; tras baja, borrar o anonimizar salvo obligación | Contrato | No viaja en eventos de marketing; en logs, máscara `a***@dominio` |
+| Dirección de envío | Pedidos (`shipping`) | Entregar y atender una disputa de envío | Pedido + plazo de disputa; el perfil guarda la libreta mientras la cuenta exista | Contrato | El evento `OrderPlaced` lleva `shippingId`, no la calle |
+| Teléfono | Perfil o envío | Contacto del transportista si el país lo exige | Igual que la dirección de ese pedido | Contrato | No se copia al índice de búsqueda ni al chat de IA por defecto |
+| Token de pago | Payments / pedidos | Cobrar, reintentar, disputar | Hasta captura + ventana de disputa; luego referencia opaca | Contrato | Nunca PAN ni CVV; el token no entra en logs ni en `OrderPlaced` |
+| Historial de pedidos | Pedidos | Cumplir la venta, soporte, obligación fiscal | Plazo fiscal aplicable al asiento; el perfil puede anonimizarse antes | Contrato + obligación legal | Soporte ve el pedido con motivo; analítica recibe agregados |
+| Logs de aplicación | Observabilidad | Diagnosticar un cobro o un error | 14–30 días en caliente; archivo corto si hay incidente abierto | Interés legítimo (seguridad y operación) | Sin cuerpo de tarjeta, sin *password*, sin *prompt* completo con PII |
+| Eventos de dominio | Bus / outbox | Integrar checkout, stock, correo | Retención del bus (días) + proyecciones con su propio TTL | Contrato (ejecutar la venta) | Payload mínimo: ids, montos, estados; PII solo si el consumidor la necesita |
+| Trazas de IA (Cap. 11) | Orquestador | Evaluar citas, coste, abuso | Días o pocas semanas; acceso restringido | Interés legítimo / contrato de soporte | `orderId` y estado; no la dirección completa ni el token |
+| Cookies de sesión | IdP / SPA | Mantener la sesión | Horas o días, según riesgo | Contrato | Cookie `HttpOnly`; sin PII en el valor |
+
+**Minimización** es una decisión de esquema, no un *job* de limpieza tardío. Tres reglas prácticas:
+
+1. **Nace mínimo.** El alta de cuenta pide email y credencial; la dirección se pide en el checkout, cuando hay un envío. El teléfono no es obligatorio si el transportista no lo usa.
+2. **Copia con dueño y TTL.** Si búsqueda necesita el nombre comercial del vendedor, no necesita el email del comprador. Si marketing quiere un segmento, consume un evento `BuyerSegmentUpdated` sin dirección. Cada copia entra en el inventario o no se crea.
+3. **El borrado es transversal.** El derecho de supresión recorre perfil, búsqueda, logs aún vivos, *prompts* retenidos, copias de soporte y encargados (correo, pasarela) según contrato. El pedido fiscal se **anonimiza** en los campos que la ley permite conservar como asiento, no se finge un *DELETE* que deja el email en el backup eterno. Los backups tienen su propia retención; el inventario los nombra.
 
 ```mermaid
 flowchart LR
-  comprador[Comprador]
-  spa[SPA]
-  orch[Orquestador soporte]
-  ret[Retriever politicas]
-  stock[StockPort / facade]
-  pedidos[API pedidos]
-  cms[(CMS politicas)]
-  hitl[HITL]
-  comprador --> spa --> orch
-  orch --> ret --> cms
-  orch --> stock
-  orch --> pedidos
-  orch --> hitl
+  alta[Alta minima]
+  checkout[Checkout pide envio]
+  pedido[(Pedido con shippingId)]
+  evento[Evento sin calle]
+  log[Log con mascara]
+  ttl[Job de retencion]
+  alta --> checkout --> pedido
+  pedido --> evento
+  pedido --> log
+  pedido --> ttl
 ```
 
-**ADR-04 (IA de soporte, extracto).** *Contexto*: cola de “¿dónde está mi pedido?” y presión por un LLM en checkout. *Decisión*: RAG de políticas + herramientas de **lectura** (`getOrder`, `StockPort`); búsqueda semántica de catálogo fuera del cobro; nada de LLM en precio ni reserva. *Alternativas*: chatbot genérico del proveedor; agente con `executeRefund`. *Consecuencias*: el facade del Capítulo 11 es prerrequisito; SLO de “respuesta con cita”; corpus con dueño. *Estado*: aceptada. Sustituye a cualquier “demo de checkout inteligente”.
+El agente del Capítulo 11 hereda este inventario: si el campo no está en la finalidad de soporte, no entra al *prompt*. El token de pago no entra nunca. Un índice RAG de tickets crudos es una copia nueva: o se redacta al indexar, o no se indexa.
 
-## 5. Checklist de adopción
+Retención y backups se ensayan junto con el restore del Capítulo 7: restaurar un dump de hace 20 días no puede resucitar cuentas ya borradas sin un paso de reaplicar el diario de supresiones. Eso es diseño de cumplimiento, no un detalle de DBA.
 
-Filtro **antes** de comprar tecnología. No es una auditoría ISO. Marca “hecho” solo con artefacto (diagrama, ADR, SLO), no con consenso oral.
+## 7. Gobierno de controles y backlog de seguridad
 
-### Contexto y atributos (Capítulos 1 y 2)
+Un modelo de amenazas sin dueño caduca. DevSecOps conecta el diseño con el flujo de trabajo del equipo:
 
-- [ ] Hay C4 de contexto con actores reales (comprador, vendedor, soporte, pasarela, legado).
-- [ ] Hay C4 de contenedores con responsabilidades de una frase.
-- [ ] Hay al menos tres **escenarios de calidad** con medida (no “debe ser escalable”).
-- [ ] Las **restricciones** están escritas (región, ERP maestro, presupuesto, equipo).
-- [ ] Las decisiones caras tienen ADR o mini-ADR con alternativa descartada.
+- Cada amenaza priorizada es un ítem con `id`, control, evidencia, equipo y fecha de revisión.
+- Los **gates** de CI (SCA en umbral acordado, SAST en reglas pactadas, detección de secretos) son criterios de aceptación, no un informe opcional.
+- Los cambios de flujo de pago (nueva pasarela, nuevo país, cobro en dos pasos) **reabren** STRIDE; no se tratan como un ticket de integración más.
+- Incidentes y *near misses* alimentan el modelo: un webhook mal configurado en staging es una amenaza S que casi llega a producción.
+- El Capítulo 13 medirá si los controles de disponibilidad (D) y la auditoría (R) funcionan; este capítulo define *qué* debe existir.
 
-### Estilo y módulos (Capítulos 3, 4 y 11)
-
-- [ ] El estilo (monolito modular, servicios selectivos, eventos) se justifica por dolor y por equipos, no por moda.
-- [ ] Si hay eventos, hay dueño de esquema, idempotencia y una historia de consistencia eventual que negocio entiende.
-- [ ] Si hay legado, hay estrategia (envolver, extraer lecturas, retener) y un incremento de retiro.
-- [ ] No se ha copiado un despiece de microservicios “por si acaso”.
-
-### Integración (Capítulo 5)
-
-- [ ] Contratos públicos versionados; la SPA no habla con sistemas internos.
-- [ ] Idempotencia en cobros, reservas y consumidores de eventos.
-- [ ] Política de errores: timeouts, circuit breaker, qué ve el usuario.
-
-### Cloud y plataforma (Capítulos 6 y 7)
-
-- [ ] Se opera lo que se despliega: probes, backups, límites de coste.
-- [ ] Kubernetes, serverless o edge aparecen donde aportan un atributo, no como identidad del equipo.
-- [ ] Secretos, redes y ambientes (dev/stage/prod) no son un solo cluster “para ir rápido”.
-
-### Seguridad (Capítulo 9)
-
-- [ ] Identidad de usuario y de servicio; mínimo privilegio hacia el legado y hacia la pasarela.
-- [ ] Datos clasificados si hay IA, analítica o soporte.
-- [ ] Dependencias y parches del camino viejo no se congelan “porque se va a apagar”.
-
-### Observabilidad y calidad continua (Capítulo 10)
-
-- [ ] SLI/SLO de los flujos que el negocio nombra (checkout, búsqueda, stock).
-- [ ] Trazas entre gateway, monolito, workers y facade.
-- [ ] Error budget o al menos un criterio de rollback ligado a incidente.
-- [ ] Contract tests en los puntos que el strangler o el BFF van a mover.
-
-### Cómo usarlo en la práctica
-
-Sin contexto y atributos, no pases a estilo. Sin SLO, no extraigas: no sabrás si mejoró. Sin seguridad en el dual-run, el incremento está incompleto. El checklist es un **orden**, no un póster.
-
-## 6. Cómo presentar una decisión a negocio y a operaciones
-
-La misma ADR tiene dos audiencias. Mezclarlas en una diapositiva de “arquitectura moderna” aburre a producto y asusta a ops. El Capítulo 2 pide trade-offs; aquí se **empaquetan**.
-
-**Negocio (diez minutos):** (1) contexto en una frase — “el checkout hereda cada caída del SOAP”; (2) atributo y medida del Capítulo 1; (3) tres opciones, no una recomendación disfrazada (no hacer nada / strangler / reemplazar ERP); (4) coste de espera frente a coste de hacer (interés del Capítulo 11); (5) qué no harán (microservicios de checkout, LLM en el carrito, big-bang); (6) pedido concreto de capacidad, fecha de revisión y éxito narrable. Traduce acrónimos una vez. Pide un **incremento con salida visible**, no “un trimestre de refactor”.
-
-**Operaciones (diez minutos):** (1) C4 de contenedores — qué nace, qué puerto, qué muere; (2) SLI/SLO y error budget (Capítulo 10); (3) rollback (flag, DNS, gateway; si no hay, es big-bang); (4) dual-run (divergencias, duración, coste); (5) secretos e identidades (Capítulo 9); (6) runbook y bus factor a las 3:00.
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant Prod as Producto
-  participant Arq as Arquitectura
-  participant Ops as Operaciones
-  Prod->>Arq: objetivo y fecha de campana
-  activate Arq
-  Arq->>Prod: tres opciones y coste de espera
-  Prod-->>Arq: se elige strangler de lecturas
-  Arq->>Ops: C4 SLO rollback dual-run
-  activate Ops
-  Ops-->>Arq: condiciones de error budget
-  deactivate Ops
-  Arq->>Prod: incremento con criterio de salida
-  deactivate Arq
-```
-
-La ADR se firma cuando **ambas** audiencias han oído su relato. Si solo negocio dice sí, ops lo descubre en el incidente. Si solo ops dice sí, producto cancela el presupuesto.
-
-*Negocio:* “Listado desde un modelo propio para un 5 % de SKU. El catálogo aguanta aunque el ERP bostece. Hasta 60 s de retraso. No tocamos el cobro. Un tercio de un equipo un trimestre. Si no, la campaña sigue atada al SOAP.”
-
-*Operaciones:* “Facade por flag. SLO de listado separado. Divergencia < 0,5 % en sombra dos semanas. Flag off. Cuenta SOAP de solo lectura. Mismo `traceId`. El ERP no se apaga.”
-
-Es la ADR-03 del caso 1 evolucionada. El cuaderno cabe en esos párrafos si existen los capítulos 1, 2, 10 y 11.
-
-## 7. Cierre del cuaderno: hábitos, no un final
-
-Este cuadernillo termina aquí a propósito: sin un “siguiente capítulo” de moda. La arquitectura que importa **sigue siendo discutible** cuando cambien dueño, tráfico o regulación.
-
-Hábitos: escenarios y restricciones antes que herramientas (Capítulo 1); alternativa descartada (Capítulo 2); retrasar la distribución hasta que duela (Capítulo 3); nombrar la consistencia que negocio acepta (Capítulos 4 y 5); operar lo que se dibuja (Capítulos 6, 7 y 10); IA al lado de los hechos, no encima del dinero (Capítulo 8); no congelar parches por una reescritura futura (Capítulos 9 y 11); pagar deuda con incrementos que se **retiran** (Capítulo 11); contar la decisión a quien paga el interés y a quien carga el pager.
-
-El paquete del laboratorio no se guarda como diploma: se regenera cuando cambia el contexto. Un C4 muerto miente más que no tener diagrama. Una ADR que ya no se cumple pasa a *sustituida*. Un SLO que nadie mira es un adorno.
-
-No has “adoptado una arquitectura”. Has adoptado un **modo de decidir** —sobre el marketplace o sobre el caso del laboratorio— con evidencia, recortes y respeto por el legado. El resto es producción, incidentes y borrar el camino viejo cuando el nuevo sea aburrido.
+Trade-off: más controles suben latencia y fricción (3-D Secure puede bajar conversión y subir integridad). Se registra en mini-ADR (Capítulo 2) con producto y fraude. En campañas 11.11 no se “apaga la seguridad”: se acuerda un perfil de riesgo y se observa (Capítulo 13).
 
 ## Resumen del capítulo
 
-1. El cuaderno se usa como mapa de preguntas, no como receta que termina en un estilo de moda.
-2. El **caso 1 (MVP)** prioriza monolito modular, puertos hacia legado y pasarela, observabilidad básica y deuda explícita de stock.
-3. El **caso 2 (crecimiento)** extrae lecturas y contratos de vendedores, introduce eventos e identidad entre contenedores, y protege el SLO de checkout.
-4. El **caso 3 (legado + IA)** coloca RAG y búsqueda semántica fuera del cobro, usa el `StockPort` como hecho, y no deja que el hype cancele el strangler.
-5. El **checklist** ordena contexto, atributos, estilo, integración, cloud, seguridad y observabilidad; cada marca exige artefacto.
-6. Negocio oye opciones, coste de espera y recortes; operaciones oye SLO, rollback, dual-run y secretos. La ADR vale cuando ambos relatos existen.
-7. El cierre del cuaderno es un hábito de mantenimiento: vistas vivas, decisiones sustituibles, incrementos con retiro.
-8. El laboratorio final pide el paquete completo sobre un caso propio, reutilizando los tres ejemplos como plantilla, no como copiar-y-pegar.
+1. La seguridad es un atributo de calidad: DevSecOps la incorpora al ciclo de diseño, build y operación, no al final.
+2. Seguridad por diseño reduce superficies, aplica mínimo privilegio y exige evidencia; la arquitectura restringe lo que el código puede “arreglar después”.
+3. STRIDE ligero revisa el checkout por categorías de amenaza y empareja cada una con control y evidencia; no es un taller de exploits.
+4. Shift-left (SAST, DAST, SCA) y la cadena de suministro (SBOM, firmas, lockfiles) adelantan defectos; no sustituyen el recálculo de precios en servidor.
+5. Los secretos viven en un almacén auditado, se inyectan en runtime y se rotan; el CI deja evidencia (gate en verde, fecha, actor) y es una identidad privilegiada.
+6. Personas, servicios y automatización tienen identidades distintas; autorización en destino y roles estrechos para soporte.
+7. Zero trust entre servicios: mTLS o equivalente, políticas de red y nada de confianza por “estar en la VPC”.
+8. PCI DSS se aborda dejando el PAN fuera del sistema (tokenización y pasarela); cifrar el PAN en Postgres no reduce el alcance. GDPR exige minimización, retención e inventario de campos (email, dirección, token, logs, eventos) para exportar o borrar.
+9. Circuit Breaker e idempotencia de cobro son controles de integridad y disponibilidad; fallar seguro no marca un pedido como pagado.
+10. El backlog de amenazas con dueño y gates de CI convierte el modelo en gobierno, no en un diagrama de un día.
 
 ## Preguntas de repaso
 
-1. ¿Por qué los tres casos son el mismo marketplace en el tiempo y no tres empresas distintas? ¿Qué implica eso para las ADR?
-2. En el caso 1, ¿qué principio del Capítulo 1 justifica no introducir un bus de eventos el día uno?
-3. Nombra dos señales del caso 2 que justifican extraer catálogo y una que **no** justificaría extraer checkout. Apóyate en el Capítulo 3.
-4. ¿Qué consistencia acepta el listado en el caso 2 y en qué capítulo apareció por primera vez esa idea?
-5. En el caso 3, ¿por qué el LLM no debe declarar existencias aunque “suene” convincente?
-6. Recorre el checklist: si no hay SLO, ¿qué decisión de estilo deberías posponer y por qué (Capítulo 10)?
-7. Escribe el párrafo de negocio y el de operaciones para una decisión de introducir un API gateway (Capítulo 5).
-8. ¿Qué ítem del Capítulo 11 se vuelve más urgente cuando aparece un asistente de soporte que cita stock?
-9. Una dirección pide “arquitectura cloud-native y agentes” en el MVP. ¿Cómo usas los casos 1 y 3 para recortar el pedido sin decir solo “no”?
-10. ¿Qué significa que una ADR pase a estado *sustituida* en el cierre de este cuaderno? Pon un ejemplo que cruce los casos 1 y 2.
+1. ¿En qué se diferencia “seguridad por diseño” de añadir un WAF al final del proyecto? Usa el checkout como ejemplo.
+2. Elige una flecha del diagrama de checkout y recorre las seis categorías STRIDE con una amenaza y un control cada una.
+3. ¿Por qué un informe SAST en verde no demuestra que el total del carrito sea íntegro?
+4. ¿Qué identidad no debería tener el worker de notificaciones y por qué (mínimo privilegio)?
+5. Explica zero trust entre Checkout y Payments sin hablar de un producto comercial concreto.
+6. ¿Qué decisión arquitectónica reduce de forma más drástica el alcance PCI DSS en un marketplace B2C?
+7. Un evento `OrderPlaced` incluye dirección completa y se publica en un bus que consume marketing. ¿Qué principios GDPR se tensionan y qué harías en el diseño?
+8. ¿Por qué un secreto en el historial de git se considera comprometido aunque el commit se reescriba después?
+9. Relaciona el estado abierto del Circuit Breaker (Capítulo 1) con “fallar de forma segura” en un cobro.
+10. ¿Qué evidencia pedirías para dar por cerrado el ítem CHK-T-01 (totales recalculados en servidor)?
 
-## Laboratorio práctico: paquete de arquitectura para un caso propio
+## Laboratorio práctico: modelo de amenazas y controles del checkout
 
-**Objetivo**: el paquete mínimo de una conversación real: vistas, decisiones, medida, riesgos y relato dual. Trabajo, proyecto académico o variante de los tres casos (cambia el dominio).
+**Objetivo**: producir un modelo STRIDE ligero del checkout de un marketplace B2C (el del Capítulo 1 o uno propio) y un backlog de controles con evidencia. Solo defensa y diseño: no se piden pruebas de intrusión, payloads ni evasión.
 
 ### Pasos
 
-1. **Momento** — MVP, crecimiento, legado+IA o híbrido. Cinco líneas: equipo, restricción, atributo que manda, legado, fecha de presión.
-2. **C4** — Niveles 1 y 2. El contexto no muestra bases internas. Si hay IA, el modelo es un contenedor (`consulta`, `no ejecuta cobro`).
-3. **Tres escenarios** — Plantilla del Capítulo 1. Al menos uno de latencia o disponibilidad y uno de seguridad o datos.
-4. **Tres ADR** — Estilo; integración; plataforma, seguridad o IA. Alternativa y deuda. Si hay legado, una es la estrategia del Capítulo 11.
-5. **SLO** — 2–4 SLI/SLO, rollback si cambia el tráfico, runbook de media página.
-6. **Riesgos** — Cinco ítems (técnico, operativo, conocimiento). Uno de dual-run o PII si hay IA. Cruza dos con el checklist de la sección 5.
-7. **Relato dual** — Un párrafo a negocio y uno a operaciones sobre **la misma** decisión (sección 6).
+1. **Diagrama de flujo y límites de confianza**  
+   Dibuja comprador, SPA, API Checkout, pasarela, almacén de pedidos, cola y al menos un worker. Marca qué cruza Internet, qué queda en tu cuenta cloud y qué es de un tercero.
+
+2. **Inventario de activos y datos**  
+   Lista secretos, PII, montos, tokens de pago e identidades. Completa la tabla de campos (email, dirección, token de pago, logs, eventos) con finalidad, TTL y base legal a alto nivel. Señala explícitamente **qué no se almacena** (PAN, CVV).
+
+3. **Tabla STRIDE**  
+   Completa al menos **ocho** filas (una por categoría y dos extras en T o E). Cada fila: amenaza en lenguaje de negocio, control, evidencia, dueño.
+
+4. **Cadena de suministro y CI**  
+   Indica dónde viven SAST, SCA, detección de secretos y firma de imagen. Define un gate que **rompe** el build (por ejemplo: secreto detectado o dependencia crítica sin parche acordado). Describe la evidencia de **una** rotación de secreto (sin el valor).
+
+5. **Identidad y zero trust**  
+   Describe identidades de comprador, soporte, Checkout y Payments. Escribe una política de mínimo privilegio en tres viñetas y cómo se autentican Checkout y Payments entre sí.
+
+6. **Cumplimiento a alto nivel**  
+   Redacta un párrafo PCI (tokenización, no persistir PAN) y un párrafo GDPR (inventario, retención, exportar/borrar). Sin recetas de elusión.
 
 ### Criterios de autoevaluación
 
-- [ ] El caso propio no es un inventario genérico de tecnologías; se entiende qué producto es.
-- [ ] C4 contexto y contenedores no se contradicen (el legado aparece fuera o como sistema, no como tabla escondida).
-- [ ] Cada ADR descarta algo concreto que el equipo podría haber querido (microservicios, LLM en el hilo de compra, big-bang, Kubernetes “porque sí”).
-- [ ] Los SLO se pueden explicar a operaciones sin el resto del documento.
-- [ ] El rollback existe para el incremento que mueve tráfico.
-- [ ] El párrafo de negocio no menciona herramientas de moda; el de operaciones no promete un beneficio de conversión.
-- [ ] El checklist de la sección 5 está anexado con hecho/faltante, no todo en verde por cortesía.
+- [ ] El diagrama distingue sistemas propios y pasarela externa; el PAN no aparece como dato almacenado.
+- [ ] Cada categoría STRIDE tiene al menos una amenaza y un control emparejado.
+- [ ] Ningún control es “enseñar a atacar” ni “cómo saltarse el WAF”: son preventivos, detectivos o de respuesta.
+- [ ] Hay identidades separadas para persona, servicio y CI, con mínimo privilegio.
+- [ ] El backlog incluye evidencia verificable (test, log de auditoría, informe SCA, mini-ADR).
+- [ ] PCI y GDPR se tratan como restricciones de diseño, no como checklist copiado sin inventario de datos.
+- [ ] El inventario nombra email, dirección, token de pago, logs y eventos con finalidad y TTL.
+- [ ] Hay evidencia de rotación de un secreto (fecha, actor, gate), nunca el valor.
+- [ ] Si el dominio toca PAN, la propuesta es tokenización, no cifrado local.
 
-Entrega sugerida: un directorio `imagenes/lab12-paquete/` con `c4.md`, `adr.md`, `slo.md`, `riesgos.md` y `relato.md`, o una sola entrada de wiki con esas secciones. Diagramas Mermaid como en este capítulo.
+Entrega sugerida: `imagenes/lab09-stride-checkout.md` con diagrama Mermaid, tabla STRIDE y políticas en viñetas.
 
-### Ejemplo trabajado (referencia breve)
+### Ejemplo A — Checkout del marketplace (referencia)
 
-**Caso propio elegido**: crecimiento de un marketplace de recambios (variante del caso 2), un equipo de catálogo nuevo, ERP de almacén intocable.
+**Contexto**: marketplace B2C con SPA, API Checkout, PostgreSQL de pedidos, cola de eventos y pasarela externa con campos hospedados (el comprador no teclea la tarjeta en el origen del marketplace).
 
-**C4**: compradores, talleres (vendedores), ERP, pasarela; contenedores SPA, gateway, API de pedidos (monolito), servicio de lecturas de catálogo, worker, PostgreSQL, índice de búsqueda.
+```mermaid
+%% bw
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#ffffff',
+  'primaryColor': '#ffffff',
+  'primaryTextColor': '#000000',
+  'primaryBorderColor': '#000000',
+  'secondaryColor': '#ffffff',
+  'secondaryTextColor': '#000000',
+  'secondaryBorderColor': '#000000',
+  'tertiaryColor': '#ffffff',
+  'tertiaryTextColor': '#000000',
+  'tertiaryBorderColor': '#000000',
+  'lineColor': '#000000',
+  'textColor': '#000000',
+  'mainBkg': '#ffffff',
+  'nodeBorder': '#000000',
+  'clusterBkg': '#ffffff',
+  'edgeLabelBackground': '#ffffff'
+}}}%%
+flowchart LR
+  comprador[Comprador]
+  spa[SPA]
+  api[API Checkout]
+  pagos[Pasarela]
+  db[(Pedidos)]
+  bus[Bus de eventos]
+  comprador --> spa --> api
+  spa -->|tokenizacion| pagos
+  api -->|monto y orderId| pagos
+  api --> db
+  api --> bus
+  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
+  class comprador,spa,api,pagos,db,bus bw
+  linkStyle default stroke:#000000,stroke-width:1.5px
+```
 
-**Escenarios**: p95 de búsqueda < 400 ms en promoción; checkout error rate < 0,2 %; alta de un SKU de vendedor en menos de 24 h.
+**Fila STRIDE (T)**: el SPA envía un `amount` distinto al catálogo. Control: Checkout recalcula a partir de `sku` y precios vigentes; la pasarela recibe solo ese monto. Evidencia: test de integración y log de auditoría con `orderId` y `amount`.
 
-**ADR-01**: extraer lecturas de catálogo, no pedidos. **ADR-02**: eventos `ProductPublished` con consumidor idempotente. **ADR-03**: strangler de disponibilidad leída del ERP (Capítulo 11), frescura 60 s. Descartado: agente de IA en el configurador de recambios hasta tener `StockPort` estable (caso 3).
+**Fila STRIDE (S)**: un callback de pago sin autenticación. Control: verificación de firma o mTLS según el contrato de la pasarela; rechazo y alerta si falla. Evidencia: métrica de callbacks rechazados (Capítulo 13) y log sin cuerpo sensible.
 
-**SLO**: búsqueda y checkout separados; rollback del gateway al monolito; sombra de stock dos semanas.
+**Gate CI**: SCA en dependencias del adaptador Payments; secreto `PAYMENTS_API_KEY` no puede aparecer en el diff. **PCI**: no hay tabla de tarjetas. **GDPR**: dirección de envío no viaja en el evento público `OrderPlaced`; va un `shippingId` interno.
 
-**Riesgos**: esquema de evento sin dueño; JOIN residual; bus factor del ERP; flag eterno; PII de talleres en logs.
+**Inventario (extracto de A).** Email: contrato, vida de la cuenta, máscara en logs. Dirección: contrato, pedido + disputa, `shippingId` en el bus. Token de pago: contrato, hasta disputa, fuera de logs. Logs: 14–30 días, sin PAN. Eventos: payload mínimo. **Rotación:** `payments-api-key` cada 90 días; evidencia = log del almacén + `secretScan: pass` + cobro de prueba en staging.
 
-**Relato negocio**: “Catálogo publica sin freeze de cobros; el listado aguanta el pico.” **Relato ops**: “Dos SLO, DLQ, flag off, cuenta de lectura al ERP.”
+Sustituye por tu flujo real. Si aún recibes el PAN en origen propio, documenta el alcance PCI como **restricción** y propone tokenización, no cifrado local.
 
-Sustituye recambios por tu dominio; no dejes el ERP como “sistema X” sin decir qué restringe.
+### Ejemplo B — Pasarela interna de un banco (STRIDE de transferencias)
+
+**Contexto.** Banca minorista. El cliente ordena una transferencia desde la app. Sistemas propios: app, API de canales, motor de transferencias, core de cuentas, libro de movimientos. Un procesador externo liquida hacia otras entidades. Activos: sesión, IBAN origen y destino, importe, saldo, segundo factor, asiento en el ledger.
+
+```mermaid
+flowchart LR
+  cliente[Cliente]
+  app[App banca]
+  api[API canales]
+  motor[Motor transferencias]
+  core[(Core cuentas)]
+  libro[(Ledger)]
+  cliente --> app --> api --> motor
+  motor --> core
+  motor --> libro
+```
+
+**Límites de confianza.** La app no autoriza el cargo. El API autentica al cliente. El motor recalcula comisiones y límites. El core es dueño del saldo. El ledger es dueño del asiento. El procesador externo no escribe el saldo.
+
+| STRIDE | Amenaza de negocio | Control de diseño | Evidencia |
+|--------|--------------------|-------------------|-----------|
+| **S** | Orden con sesión robada; callback de liquidación que no viene del procesador | MFA en transferencia; firma o mTLS del aviso externo; caducidad de sesión | Logs de auth sin secretos; callbacks rechazados |
+| **T** | Importe o IBAN destino alterados en el cliente | El motor relee destino e importe; el core autoriza saldo; idempotencia por `transferId` | Test de integración; auditoría de monto e IBAN |
+| **R** | “Yo no ordené esa transferencia” | Auditoría inmutable: quién, cuándo, dispositivo, `transferId`, resultado del segundo factor | Traza correlacionada (Capítulo 13) |
+| **I** | IBAN y saldo en logs de error o en un evento de marketing | Minimización; máscara de IBAN; tópico de marketing sin saldo | Revisión de esquemas |
+| **D** | Ráfaga de transferencias o core lento que deja asientos a medias | Timeouts, cola, estado `pending`; no marcar ejecutada si el core no confirmó | SLI de disponibilidad; transferencias `pending` |
+| **E** | Un rol de oficina ejecuta transferencias masivas; el job de extractos escribe el ledger | RBAC estrecho; identidad de servicio; aprobación dual por encima de umbral | Revisión de roles; alerta de acción privilegiada |
+
+**Inventario (extracto).** IBAN propio: contrato, vida de la cuenta. IBAN destino de una orden: contrato, retención de la transferencia + plazo de disputa. Saldo: no va a logs. Logs: 30 días, IBAN enmascarado. Evento `TransferPosted`: ids, importe, estado; sin documento de identidad.
+
+**Identidad.** Cliente ≠ operador de oficina ≠ `service:transfer-engine` ≠ job de extractos. El motor puede `ledger:Post`; extractos solo lee. Zero trust: el core rechaza un cargo que no venga del motor, aunque el paquete esté en la red interna.
+
+**Qué sí entregar.** Diagrama con límites, ocho filas STRIDE de **transferencias**, inventario con TTL, identidades separadas, párrafo de que el banco no guarda secretos de canal en git, y evidencia de rotación de la clave del procesador. Solo defensa: controles, no pruebas de intrusión.
+
+### Ejemplo C — Anti-ejemplo: PAN cifrado en tu Postgres “porque AES”
+
+Entregables **inválidos**. Solo defensa y diseño: aquí se describe el fallo de arquitectura y el control correcto (tokenización), no cómo extraer datos ni cómo eludir un WAF.
+
+**Anti-entrega 1: tabla `cards`.** Columnas `pan_encrypted`, `cvv_encrypted`, `expiry`. El equipo argumenta cifrado en reposo con AES y clave en un `.env`. Checkout lee el PAN para “reintentar el cobro”. Soporte tiene una pantalla “ver tarjeta” enmascarada. **Qué no entregar:** esquema con PAN o CVV; captura de tarjeta en el origen del marketplace; logs con el número “porque va cifrado en disco”.
+
+**Por qué falla.** PCI DSS aplica si almacenas, procesas o transmites datos de tarjetahabientes. Cifrar el PAN en tu PostgreSQL **no** saca el sistema del alcance: la clave, los backups, las réplicas, el DBA y el proceso que descifra siguen en el entorno. El CVV no se almacena. Un AES casero no sustituye tokenización ni reduce el inventario. El evento `OrderPlaced` con el PAN cifrado sigue siendo un dato de tarjeta en el bus. El Capítulo 7 restauraría ese dump: el restore ampliaría el incidente.
+
+**Anti-entrega 2: inventario vacío y retención infinita.** “Guardamos logs 2 años por si acaso”, email y dirección en cada evento, *prompts* de IA con el perfil completo. **Qué no entregar:** TTL ausente; finalidad “analítica” para la dirección de envío; backups fuera del inventario.
+
+**Anti-entrega 3: secretos sin evidencia.** La clave de pasarela rota “cuando alguien se acuerda”. El gate de CI es un aviso. Staging usa la clave de producción. **Qué no entregar:** secreto en el README; rotación sin fecha ni actor; mismo secreto en todos los entornos.
+
+**Cómo corregirlo.**
+
+1. Tokenización: el comprador introduce la tarjeta en el componente de la pasarela; el marketplace guarda un token o `paymentIntentId`.
+2. Checkout envía importe, moneda, `orderId` e identidad; nunca persiste PAN ni CVV.
+3. Inventario de la sección 6 con finalidad, TTL y minimización; `OrderPlaced` sin dirección ni token.
+4. Secretos en almacén, rotación con ventana de dos generaciones y evidencia en CI.
+5. STRIDE del checkout (ejemplo A) o de transferencias (ejemplo B) con controles preventivos y evidencia.
+6. Si un legado aún recibe PAN, documentar el alcance PCI como restricción y el plan de salida hacia la pasarela, no un “cifrado propio”.
+
+**Qué sí entregar, en una frase.** Tokenización, inventario con TTL, STRIDE con evidencia, rotación auditable y ningún PAN en Postgres, logs o eventos.
 
 ## Glosario
 
 | Término | Definición breve |
 |---------|------------------|
-| **Adopción** | Paso de un estilo o táctica a un contexto real, con artefactos y capacidad, no como eslogan. |
-| **BFF** | *Backend for frontend*: API adaptada a un canal (SPA, móvil) para no exponer internos. |
-| **Checklist de adopción** | Filtro ordenado de contexto, estilo, integración, plataforma, seguridad y medida. |
-| **Error budget** | Margen de error acordado que, al consumirse, frena riesgo nuevo (features o banderas). |
-| **Paquete de arquitectura** | Conjunto mínimo C4 + ADR + SLO + riesgos (+ deuda) para decidir y operar. |
-| **RAG** | Generación aumentada con recuperación: el modelo cita documentos e APIs, no inventa el corpus. |
-| **Relato dual** | La misma decisión contada a negocio (valor, espera, recorte) y a operaciones (SLO, rollback). |
-| **SKU** | Identificador de artículo; unidad típica para pilotos de strangler. |
-| **Strangler de lecturas** | Aplicación del higo estrangulador al tráfico de consulta, sin mover aún las escrituras. |
-| **Sustituida (ADR)** | Estado de una decisión que ya no rige; el caso 2 sustituye parte del caso 1. |
-| **Time-to-market** | Tiempo hasta una entrega con valor; atributo que suele mandar en el MVP. |
-| **Tool (agente)** | Capacidad acotada que un orquestador de IA puede invocar (leer pedido, no reembolsar). |
-| **Outbox** | Tabla transaccional de eventos a publicar; evita doble escritura pedido/broker (Capítulo 4). |
-| **Consistencia eventual** | Los réplicas o consumidores convergen; la UI debe decir qué aún no es definitivo. |
+| **Autorización** | Decisión de si una identidad puede ejecutar una acción sobre un recurso. |
+| **Cadena de suministro de software** | Recorrido de código, dependencias, pipeline y artefactos hasta producción. |
+| **DAST** | Prueba de seguridad sobre la aplicación en ejecución, habitualmente en staging. |
+| **DevSecOps** | Integración de controles y evidencias de seguridad en el ciclo de entrega. |
+| **Identidad de servicio** | Credencial de un workload, distinta de la del usuario final. |
+| **Inventario de datos** | Lista de campos personales con finalidad, TTL, base legal a alto nivel y copias. |
+| **mTLS** | TLS mutuo: cliente y servidor se autentican con certificados. |
+| **Mínimo privilegio** | Conceder solo los permisos necesarios, el tiempo necesario. |
+| **PAN** | Número de cuenta de tarjeta; el marketplace no debe almacenarlo si usa pasarela. |
+| **PCI DSS** | Estándar de seguridad para datos de tarjetahabientes; aquí, restricción de alcance. |
+| **PII / datos personales** | Información sobre una persona identificable (cuenta, dirección, pedidos). |
+| **Responsable del tratamiento** | Quién determina fines y medios del tratamiento de datos personales. |
+| **Retención** | Plazo máximo de conservación de un dato; pasado el plazo, borrar o anonimizar según obligación. |
+| **Rotación de secretos** | Sustituir una credencial por otra y revocar la anterior, con evidencia auditable. |
+| **SAST** | Análisis estático de código y configuración en busca de defectos de seguridad. |
+| **SBOM** | Inventario de componentes de un artefacto para respuesta ante avisos. |
+| **SCA** | Análisis de dependencias de terceros (vulnerabilidades y licencias). |
+| **Secreto** | Credencial o clave que autentica un sistema; no pertenece al repositorio. |
+| **Seguridad por diseño** | Incorporar controles y límites en estructuras y flujos, no como parche. |
+| **Shift-left** | Adelantar comprobaciones de seguridad a diseño y CI. |
+| **STRIDE** | Categorías de amenaza: suplantación, manipulación, repudio, divulgación, denegación, elevación. |
+| **Tokenización de pago** | Sustituir datos de tarjeta por un token emitido por la pasarela. |
+| **Zero trust** | No asumir confianza por la red; autenticar y autorizar cada petición entre servicios. |
 
 ## Lecturas recomendadas
 
-- Este cuaderno, Capítulos 1–11: el cierre no sustituye los argumentos; los apunta.
-- Michael Keeling — *Design It!* (facilitar decisiones con stakeholders de negocio y técnicos).
-- Mark Richards, Neal Ford — *Fundamentals of Software Architecture* (trade-offs y características de arquitectura).
-- Will Larson — *Staff Engineer* y ensayos sobre escribir documentos que se pueden discutir.
-- Google SRE — capítulos de SLO y error budget (lenguaje para el relato de operaciones).
-- Documentación del modelo [C4](https://c4model.com/) — mantener vistas vivas, no decorativas.
-- Martin Fowler — *Strangler Fig* y evolución de arquitectura, en diálogo con el Capítulo 11.
+- NIST — [SP 800-207 Zero Trust Architecture](https://csrc.nist.gov/publications/detail/sp/800-207/final) (modelo de confianza y componentes, a nivel de diseño).
+- NIST — [Secure Software Development Framework (SSDF)](https://csrc.nist.gov/projects/ssdf) (prácticas de desarrollo seguro y evidencia).
+- OWASP — [Application Security Verification Standard (ASVS)](https://owasp.org/www-project-application-security-verification-standard/) (requisitos verificables, no recetas de ataque).
+- PCI Security Standards Council — documentación oficial de [PCI DSS](https://www.pcisecuritystandards.org/) (alcance y objetivos de control; consultar la versión vigente).
+- Agencia de protección de datos de tu jurisdicción y texto del [RGPD](https://eur-lex.europa.eu/legal-content/ES/TXT/?uri=CELEX:32016R0679) (principios y derechos; no es un tutorial de elusión).
+- Adam Shostack — *Threat Modeling: Designing for Security* (método de modelado; usar en clave defensiva).
 
-**Anterior:** [Capítulo 11](capitulo_11.md) — Modernización de aplicaciones y gestión de deuda técnica
+**Anterior:** [Capítulo 11](capitulo_11.md) — Arquitecturas para IA, agentes y automatización
+
+**Siguiente:** [Capítulo 13](capitulo_13.md) — Observabilidad, confiabilidad y calidad continua

@@ -15,6 +15,7 @@ Al terminar este capítulo deberías poder:
 - Analizar **trade-offs** con un árbol de utilidad ligero y escenarios de calidad (puente con el Capítulo 1).
 - Redactar un **ADR** completo (no solo la mini-ADR de cinco líneas) con alternativas y consecuencias.
 - Proponer un **gobierno** mínimo: quién decide, cuándo se revisa y cómo una fitness function detecta deriva.
+- Enganchar tres fitness functions medibles (hit ratio de caché, JWT en checkout, p95 de listado) a CI, dejando el SLO al Capítulo 13.
 - Registrar dos o tres ADRs coherentes para el marketplace B2C del cuaderno.
 
 ## 1. Qué es una decisión arquitectónica
@@ -42,7 +43,7 @@ Por eso documentar **por qué** se eligió algo importa tanto como documentar **
 
 | Concepto | Pregunta que responde | Ejemplo en el marketplace |
 |---------|------------------------|---------------------------|
-| **Estilo** | ¿Qué familia de estructuras usamos? | Monolito modular (Capítulo 3) |
+| **Estilo** | ¿Qué familia de estructuras usamos? | Monolito modular (Capítulo 4) |
 | **Decisión** | ¿Qué opción concreta adoptamos aquí? | Redis delante de PostgreSQL para listados |
 | **Táctica** | ¿Qué mecanismo mejora un atributo? | Caché, réplica, circuit breaker |
 
@@ -203,9 +204,9 @@ La plantilla de cinco líneas del Capítulo 1 sigue siendo válida para decision
 
 - Réplica de lectura sola: en picos históricos no bastó.
 - CDN de HTML completo: complica precios personalizados y sesión.
-- Extraer un microservicio de catálogo ahora: el equipo no opera orquestación (Capítulo 3) y el dominio aún se explora.
+- Extraer un microservicio de catálogo ahora: el equipo no opera orquestación (Capítulo 4) y el dominio aún se explora.
 
-**Consecuencias:** p95 de listados baja; se acepta staleness de hasta 60 s en tarjetas de producto; hay que diseñar invalidación y observabilidad de hit ratio (Capítulo 10); aparece un nuevo modo de fallo (Redis caído: degradar a PostgreSQL).
+**Consecuencias:** p95 de listados baja; se acepta staleness de hasta 60 s en tarjetas de producto; hay que diseñar invalidación y observabilidad de hit ratio (Capítulo 13); aparece un nuevo modo de fallo (Redis caído: degradar a PostgreSQL).
 
 ### Mini-ADR vs. ADR
 
@@ -243,9 +244,9 @@ Un modelo práctico para un producto como el marketplace:
 | Local a un módulo | El equipo dueño | El equipo dueño | Slack / ADR corto |
 | Cruza dos módulos | Equipos implicados | Facilitación arquitectura | Changelog de ADRs |
 | Datos maestros, identidad, pagos | Equipo + seguridad | Arquitectura + compliance | Dirección técnica |
-| Estilo de despliegue (Caps. 3, 6) | Arquitectura + ops | Dirección técnica | Toda ingeniería |
+| Estilo de despliegue (Caps. 4, 6) | Arquitectura + ops | Dirección técnica | Toda ingeniería |
 
-La **Ley de Conway** (Capítulo 3) avisa: si solo un comité decide, el sistema se parecerá al organigrama del comité, no a los bounded contexts.
+La **Ley de Conway** (Capítulo 4) avisa: si solo un comité decide, el sistema se parecerá al organigrama del comité, no a los bounded contexts.
 
 ### Fitness functions
 
@@ -266,7 +267,44 @@ fitness:
     check: inventory_client.timeout_ms <= 200
 ```
 
-El Capítulo 10 conectará estas funciones con SLOs y calidad continua. Aquí basta con saber que el gobierno **sin** señales automáticas se convierte en auditorías tardías.
+El Capítulo 13 conectará estas funciones con SLOs y calidad continua. Aquí basta con saber que el gobierno **sin** señales automáticas se convierte en auditorías tardías.
+
+### Tres fitness functions medibles y su enganche a CI
+
+Una fitness function útil cabe en un umbral, un artefacto y un dueño. Si el texto dice “la caché debe ir bien”, todavía no hay función: hay un deseo. Las tres siguientes salen de ADR-012 y ADR-010 del marketplace. No sustituyen un SLO de producto (eso es el Capítulo 13); detectan **deriva de la decisión** antes de que el incidente la haga visible.
+
+**1. Hit ratio de la caché de listados (ADR-012).** La decisión acepta Redis con TTL de 60 s. Si el hit ratio en hora de catálogo cae de forma sostenida, o bien la invalidación es demasiado agresiva, o el conjunto de claves no cubre las búsquedas reales, o alguien cambió el TTL “para ir más fresco” y vació el beneficio. Umbral didáctico: hit ratio mayor o igual que 70 % en la ventana de una hora de tráfico de listados, medido en staging con un perfil de consultas parecido al de producción, y vigilado en producción como señal de revisión.
+
+Esta función **no** es el SLO de latencia. El p95 puede cumplirse un martes con PostgreSQL holgado y fallar el 11.11 aunque el hit ratio sea 80 %. El Capítulo 13 separará SLI de usuario (p95 de búsqueda) de métricas de mecanismo (hit ratio). Aquí el hit ratio protege la ADR: si baja de 70 % tras campaña, se reabre ADR-012, no se sube el TTL a un día en un PR silencioso.
+
+**2. Rutas de checkout con JWT válido (ADR-010).** La decisión es IdP externo y la API valida el JWT. La deriva típica es un atajo: una ruta interna de “reintentar cobro” o un BFF de soporte que acepta un header `X-User-Id` sin token. Umbral: el 100 % de las rutas de `placeOrder`, `charge` y consulta de pedido del comprador rechazan una petición sin JWT válido o con firma incorrecta. No basta con “el login funciona”.
+
+En CI esto se engancha como contract test o como suite de API: un caso sin `Authorization`, un caso con token caducado, un caso con token de otro entorno. El gate falla el PR. En producción, un contador de 401/403 en esas rutas no es la fitness function de diseño; es observabilidad. La función de arquitectura es: **no existe** un handler de checkout alcanzable sin el middleware de JWT.
+
+**3. p95 del listado de catálogo.** El escenario del Capítulo 1 pide p95 menor que 400 ms con carga de rebajas. Como fitness function de CI no puedes reproducir 5 000 concurrentes en cada PR. Sí puedes: (a) un test de rendimiento corto en staging nocturno con un RPS acordado y umbral p95; (b) un test de arquitectura que falle si el listado lee el primario sin pasar por el puerto de caché cuando la clave existe; (c) un presupuesto de consultas: el listado no dispara N+1 a PostgreSQL por tarjeta. El umbral de p95 en el ensayo nocturno es la señal; el test de puerto es la red de seguridad diaria.
+
+```mermaid
+flowchart LR
+  adr[ADR aceptada]
+  umbral[Umbral medible]
+  ci[Gate en CI]
+  noche[Ensayo nocturno]
+  slo[SLO Cap 13]
+  adr --> umbral
+  umbral --> ci
+  umbral --> noche
+  noche --> slo
+```
+
+Cómo se enganchan a CI, en la práctica de un equipo pequeño:
+
+| Función | Qué corre en cada PR | Qué corre fuera del PR | Qué hace fallar el merge |
+|---------|----------------------|------------------------|--------------------------|
+| Hit ratio / TTL | Test de que el TTL configurado es 60 s y el checkout no importa el cliente de caché de listados | Métrica de hit ratio en staging o producción | TTL distinto sin ADR nueva; import ilegal desde checkout |
+| JWT en checkout | Suite: sin token, token caducado, token válido | Revisión de rutas nuevas en el changelog de API | Cualquier ruta de cobro o pedido sin el middleware |
+| p95 de listado | Test de puerto y de N+1; lint de consultas | Ensayo nocturno con RPS fijo y p95 | N+1 reintroducido; ensayo nocturno por encima del umbral dos noches seguidas (abre revisión, no siempre bloquea un hotfix) |
+
+El umbral vive junto a la ADR: si cambian el 70 % o los 400 ms, cambia el registro. El mensaje de CI nombra la decisión (“ADR-012: checkout no lee la caché de listados”). Un PR verde no demuestra el p95 del 11.11: el SLO de tráfico real es el Capítulo 13. Si la función no puede fallar (test en `skip`, ensayo sin umbral), el gobierno ha vuelto a la auditoría tardía.
 
 ### Deuda aceptada vs. deuda accidental
 
@@ -313,33 +351,81 @@ Un ADR **sustituido** no se borra: explica la historia. Borrar el contexto es re
 
 ### Relación con capítulos posteriores
 
-Las ADRs de este capítulo alimentan elecciones de **estilo** (Capítulo 3), **eventos** (Capítulo 4), **APIs** (Capítulo 5) y **plataforma** (Capítulos 6–7). El gobierno de seguridad y observabilidad (Capítulos 9–10) añade restricciones y fitness functions. El Capítulo 12 pedirá un paquete: C4 + ADRs + SLOs.
+Las ADRs de este capítulo alimentan elecciones de **estilo** (Capítulo 4), **eventos** (Capítulo 5), **APIs** (Capítulo 6) y **plataforma** (Capítulos 8–9). El gobierno de seguridad y observabilidad (Capítulos 12–13) añade restricciones y fitness functions. El Capítulo 15 pedirá un paquete: C4 + ADRs + SLOs.
 
 ## 7. Tres decisiones del marketplace (hilo conductor)
 
 Para no dejar el método en abstracto, el cuaderno usará estas tres decisiones como referencia. Puedes reabrirlas en capítulos siguientes.
 
-### ADR-010 Autenticación
+ADR-010 y ADR-012 se registran con la plantilla larga: contexto, decisión, alternativas, consecuencias, estado, revisión y deuda. ADR-018 sigue provisional y en viñetas, porque el Capítulo 5 la sustituye.
 
-- **Contexto:** compradores y vendedores; soporte necesita impersonación auditada; no hay equipo de identidad.
-- **Decisión:** IdP externo (OIDC) + API valida JWT; sesiones de soporte con paso extra.
-- **Alternativa descartada:** usuarios y passwords solo en PostgreSQL (cumple peor rotación y MFA).
-- **Consecuencia:** dependencia del IdP; circuit breaker y caché de JWKS (Capítulos 4 y 9).
+### ADR-010 Autenticación e identidad (completa)
 
-### ADR-012 Caché de catálogo
+**Identificador y título:** ADR-010 — Autenticación de compradores, vendedores y soporte.
 
-Ya desarrollada en la sección 4. Sigue siendo el ejemplo de rendimiento vs. frescura.
+**Estado:** aceptada. Revisión: a los 90 días del primer pico con MFA obligatorio, o antes si el IdP publica un incidente de disponibilidad mayor de 30 minutos.
+
+**Contexto.** El marketplace tiene tres poblaciones que no son el mismo usuario: compradores (alto volumen, abandono si el login es pesado), vendedores externos (publican catálogo y consultan pedidos; un robo de cuenta publica precios falsos) y soporte (necesita ver el pedido de un comprador sin pedirle la contraseña). No hay equipo de identidad. Hay un equipo de seis que ya opera la API, PostgreSQL y la pasarela. Restricciones: no almacenar PAN de tarjeta (eso es de la pasarela); las sesiones de soporte deben quedar auditadas; un comprador no puede leer el pedido de otro. Fuerzas: time-to-market del login social, rotación de secretos, MFA para vendedores, y la campaña 11.11 en la que un IdP caído no puede tumbar el catálogo anónimo. Horizonte: esta decisión debe aguantar al menos el primer año; no se diseña un IdP propio.
+
+**Decisión.** Se adopta un IdP externo con OIDC. La API no guarda passwords. Cada request autenticada presenta un JWT; la API valida firma, `aud`, `exp` y el `sub` contra JWKS del IdP, con caché corta de claves. Compradores y vendedores usan el mismo IdP con claims de rol distintos. Soporte entra por un flujo aparte: impersonación con ticket, tiempo máximo de sesión y registro de quién miró qué pedido. El catálogo anónimo **no** depende del IdP: listar y buscar siguen si el login está degradado. El checkout **sí** exige JWT válido (fitness function de la sección 5).
+
+**Alternativas.**
+
+| Opción | Por qué se considera | Por qué se descarta o se aplaza |
+|--------|----------------------|----------------------------------|
+| A. Usuarios y passwords solo en PostgreSQL | Cero dependencia externa; el equipo ya opera la BD | Rotación, MFA, reset y filtración de hashes quedan en casa; no hay equipo de identidad |
+| B. Sesiones server-side en Redis, sin JWT | Revocación inmediata más simple | Acopla cada request a Redis; el catálogo autenticado y el checkout comparten un store más; peor para varios clientes (SPA, app futura) |
+| C. IdP externo OIDC + JWT en la API | MFA, login social, rotación y JWKS los opera el proveedor | Dependencia de disponibilidad; hay que diseñar degradación |
+| D. Un IdP por población (compradores vs vendedores) | Aísla un incidente de vendedores | Dos integraciones, dos MFA, dos runbooks; el equipo no lo sostiene el año uno |
+
+**Escenarios cubiertos.**
+
+- Seguridad: el 100 % de `POST /checkout` y `GET /orders/{id}` del comprador rechazan petición sin JWT válido.
+- Disponibilidad: con el IdP caído, el listado anónimo mantiene p95 menor que 400 ms; el login muestra degradación explícita, no un 500 genérico.
+- Auditoría: toda impersonación de soporte deja `actorId`, `subjectId`, `ticketId` y ventana temporal consultable.
+
+**Consecuencias.** Ganas MFA y login social sin construir un IdP. Pagas: dependencia del proveedor; hay que cachear JWKS y poner Circuit Breaker en el descubrimiento de claves (Capítulos 1 y 4); un JWT robado vale hasta `exp` salvo lista de revocación. El BFF no puede “confiar” en un `userId` de query. Los tests de API incluyen tokens caducados. Operaciones añade un runbook: IdP lento → catálogo anónimo sigue, checkout espera o falla cerrado.
+
+**Deuda aceptada.** “Aceptamos que un access token viva hasta 15 minutos sin revocación instantánea, hasta que el fraude de sesión o un requisito de soporte exijan lista de revocación o introspección.” “Aceptamos un solo IdP para compradores y vendedores hasta que un incidente o un volumen de vendedores justifique partir poblaciones.”
+
+**Revisión.** Fecha: 90 días tras activar MFA de vendedores. Señales: disponibilidad del IdP en pico; tasa de abandono en login; cualquier ruta de checkout que un pentest alcance sin JWT; petición de impersonación sin ticket.
+
+### ADR-012 Caché de catálogo (completa)
+
+**Identificador y título:** ADR-012 — Caché de lectura para listados y búsquedas populares.
+
+**Estado:** aceptada. Revisión: en los diez días posteriores al 11.11, o antes si el hit ratio de una hora de catálogo baja de 70 %.
+
+**Contexto.** En rebajas el marketplace espera 5 000 usuarios concurrentes en búsqueda y listados. PostgreSQL primario satura I/O. El inventario legacy ya limita el stock en tiempo real. Producto prioriza conversión del catálogo. Operaciones puede sostener Redis con runbook de degradación. Seguridad no quiere precios de sesión en un CDN anónimo. Restricción: el checkout **no** cobra un precio stale. Horizonte: el 11.11 y el trimestre siguiente; no es aún un servicio de catálogo (Capítulos 3 y 4). La tabla de opciones de la sección 3 sigue siendo la comparación; aquí se cierra el registro.
+
+**Decisión.** Caché de lectura en Redis para listados y búsquedas populares, TTL de 60 s, invalidación al publicar un cambio de precio o de visibilidad. Las tarjetas pueden mostrar un precio de hasta 60 s de antigüedad. El checkout **no** lee esta caché: `CheckoutPricing.quote` consulta PostgreSQL y el stock al adaptador de inventario con timeout. Si Redis no responde, el listado degrada a PostgreSQL con Circuit Breaker.
+
+**Alternativas.** Solo PostgreSQL + índice: no cubre el pico. Réplica de lectura: en picos históricos no bastó. CDN de HTML completo: complica precios personalizados y sesión. Extraer ya un microservicio de catálogo: el equipo no opera orquestación y el dominio aún se explora. Se elige Redis con TTL e invalidación.
+
+**Escenarios cubiertos.**
+
+- Rendimiento: p95 de búsqueda y listado menor que 400 ms con 5 000 concurrentes; el p95 de checkout no se degrada por la caché.
+- Consistencia de cobro: ningún `placeOrder` toma el precio de Redis.
+- Degradación: Redis caído → listados desde PostgreSQL; error de listado menor que 1 % durante la degradación ensayada.
+
+**Consecuencias.** Baja el p95 de listados y descarga I/O del primario. Aparece Redis como modo de fallo y el trabajo de invalidación e hit ratio (Capítulo 13). Un vendedor puede ver hasta 60 s de tarjeta vieja; el cobro no usa esa tarjeta. El Capítulo 7 tratará Redis como proyección reconstruible.
+
+**Deuda aceptada.** “Aceptamos staleness de hasta 60 s en tarjetas de producto hasta que producto exija precio al segundo en escaparate o el hit ratio no pague la complejidad.” “Aceptamos degradar a PostgreSQL si Redis cae, sabiendo que el primario puede no sostener el pico entero: en ese caso aplica la escalera del Capítulo 10, no un TTL de un día.”
+
+**Revisión.** Tras el 11.11: hit ratio, p95 de listado, incidentes de precio stale en checkout (debe ser cero), y si alguien subió el TTL. Si el hit ratio es menor que 70 %, se reabre: o el perfil de claves está mal, o la invalidación borra de más, o el escenario de carga cambió.
+
+La versión breve de la sección 4 sigue valiendo como ejemplo de aula. El laboratorio debe parecerse a estas fichas: estado, revisión y deuda por escrito.
 
 ### ADR-018 Checkout síncrono con eventos de notificación
 
-**Estado: provisional.** El Capítulo 4 la **sustituye** cuando fija el invariante de stock. Aquí solo acota UX de cobro frente a notificaciones.
+**Estado: provisional.** El Capítulo 5 la **sustituye** cuando fija el invariante de stock. Aquí solo acota UX de cobro frente a notificaciones.
 
 - **Contexto:** el cobro debe ser inmediato para el comprador; el correo y el aviso al vendedor pueden esperar; el inventario legacy es frágil.
 - **Decisión (Cap. 2):** cobro síncrono con la pasarela (timeout estricto); `OrderPlaced` a una cola para notificaciones. La reserva de stock se **deja abierta**: asíncrona con compensación es una hipótesis, no el diseño final.
 - **Alternativa descartada:** todo el checkout por eventos (peor UX de “¿se cobró?”).
-- **Consecuencia:** hay un camino síncrono crítico (cobro) y un camino asíncrono (correo, aviso al vendedor). **No cierres stock aquí:** el Capítulo 4 decide si se reserva **antes** de capturar o se cobra y se compensa. Las ADRs no se borran: se sustituyen (sección 6).
+- **Consecuencia:** hay un camino síncrono crítico (cobro) y un camino asíncrono (correo, aviso al vendedor). **No cierres stock aquí:** el Capítulo 5 decide si se reserva **antes** de capturar o se cobra y se compensa. Las ADRs no se borran: se sustituyen (sección 6).
 
-Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 3 decidirá si viven en un monolito modular; el 4, el orden cobro/stock; el 5, cómo se exponen.
+Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 4 decidirá si viven en un monolito modular; el 5, el orden cobro/stock; el 6, cómo se exponen.
 
 ## Resumen del capítulo
 
@@ -352,7 +438,7 @@ Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 3 decidirá si v
 7. Las fitness functions detectan deriva; no sustituyen el texto de la decisión.
 8. La deuda deliberada se nombra; la accidental se vuelve visible cuando se escribe el ADR tarde.
 9. Los ADRs no se borran: se deprecan o se sustituyen.
-10. El marketplace arrastra ADR-010, ADR-012 y ADR-018 (esta última **provisional** hasta el Capítulo 4, donde se sustituye el orden cobro/stock).
+10. El marketplace arrastra ADR-010, ADR-012 y ADR-018 (esta última **provisional** hasta el Capítulo 5, donde se sustituye el orden cobro/stock).
 
 ## Preguntas de repaso
 
@@ -399,7 +485,7 @@ Estas tres ADRs **no** cierran el diseño: acotan. El Capítulo 3 decidirá si v
 
 Entrega sugerida: `docs/adr/ADR-010.md`, `ADR-012.md`, `ADR-018.md` (o equivalentes) más un párrafo de gobierno en el README del repo.
 
-### Ejemplo trabajado (referencia breve)
+### Ejemplo A — marketplace B2C
 
 **Fuerzas:** pico 11.11, equipo de seis, inventario legacy lento, pasarela externa.
 
@@ -409,9 +495,35 @@ Entrega sugerida: `docs/adr/ADR-010.md`, `ADR-012.md`, `ADR-018.md` (o equivalen
 
 **ADR-010:** OIDC; alternativa usuarios locales; fitness: todas las rutas de checkout exigen JWT válido.
 
-**ADR-018 (provisional):** cobro síncrono + `OrderPlaced` para correo y aviso al vendedor; stock **no cerrado** (el Capítulo 4 sustituye esta ADR); alternativa checkout 100 % asíncrono rechazada por UX.
+**ADR-018 (provisional):** cobro síncrono + `OrderPlaced` para correo y aviso al vendedor; stock **no cerrado** (el Capítulo 5 sustituye esta ADR); alternativa checkout 100 % asíncrono rechazada por UX.
 
 Sustituye números y tecnologías por las de tu sistema real cuando hagas el laboratorio.
+
+### Ejemplo B — banca minorista (identidad, ledger, canal)
+
+El dominio cambia; el registro no. Un banco minorista atiende clientes en app y web, mueve dinero en un **ledger** y autentica contra un padrón de clientes. Tres ADRs, una por preocupación. No mezcles las tres en “vamos a microservicios”.
+
+**Fuerzas.** Pico de nómina el día 1; regulación de autenticación reforzada; el core de movimientos no admite dos escritores; el canal digital quiere saldo rápido en home; no hay equipo de 40 personas.
+
+**Árbol (extracto).** Integridad del ledger (H/H): ningún movimiento sin partida doble. Identidad (H/M): transferencia exige autenticación reforzada. Latencia de home (M/M): p95 de saldo en home menor que 300 ms.
+
+**ADR-B1 — Identidad del canal.** *Estado:* aceptada. *Contexto:* clientes, apoderados y operadores de sucursal; no se reutiliza el usuario de base de datos del core. *Decisión:* IdP del banco, OIDC, autenticación reforzada en transferencia y en cambio de beneficiario; la app no guarda password. *Alternativas:* sesiones propias en el canal (descartada: MFA y bloqueo quedan duplicados); certificado de cliente para todos (descartada: fricción en alta digital). *Consecuencias:* el canal depende del IdP; home anónima no existe, pero el login degradado no autoriza un cargo. *Deuda:* “aceptamos access token de 10 minutos hasta que fraude pida revocación inmediata”. *Revisión:* tras el primer simulacro de phishing o a 90 días. *Fitness:* el 100 % de `POST /transfers` exige token reforzado; CI falla si una ruta de cargo queda fuera del middleware.
+
+**ADR-B2 — Ledger como sistema de registro.** *Estado:* aceptada. *Contexto:* saldo, movimientos y conciliación; el canal no puede ser dueño del dinero. *Decisión:* solo el core inserta `ledger_entries`; el saldo se deriva o se actualiza en la misma transacción del core; el canal pide `postTransfer` y no hace `UPDATE accounts`. *Alternativas:* que la app escriba el saldo y el core concilie de noche (descartada: dos escritores, dinero mentiroso); event sourcing completo el trimestre uno (aplazada: el equipo no opera replay todavía). *Consecuencias:* toda lectura de autorización va al core; hace falta idempotencia en `postTransfer`. *Deuda:* “aceptamos que el extracto del canal pueda ir 5 s atrasado, nunca la autorización”. *Revisión:* cualquier incidente de saldo distinto entre app y core. *Fitness:* test de arquitectura: el repositorio del canal no importa el cliente SQL de `ledger_entries`.
+
+**ADR-B3 — Canal y caché de saldo.** *Estado:* aceptada. *Contexto:* pico de nómina; home pide saldo muchas veces por minuto. *Decisión:* caché de saldo en el canal con TTL 10 s; la autorización de transferencia lee el core. *Alternativas:* leer siempre el core (descartada: p95 de home inaceptable el día 1); TTL de 5 minutos (descartada: el cliente ve un saldo que ya no puede gastar y llama a soporte). *Consecuencias:* home puede mostrar un saldo de hace 10 s; no puede gastar de más por esa caché. *Deuda:* “aceptamos 10 s de frescura en home hasta que el core publique un read model de saldo”. *Revisión:* p95 de home y tasa de “saldo no coincide” en soporte. *Fitness:* hit ratio de la caché de home mayor o igual que 60 % en el ensayo de nómina; ninguna ruta de transferencia lee esa caché.
+
+Las tres ADRs se sostienen entre sí: identidad no escribe el ledger; el ledger no cachea la autorización; el canal no se convierte en core. Eso es el mismo hilo que ADR-010, ADR-012 y el checkout sin Redis.
+
+### Ejemplo C — anti-ejemplo: “best practice microservicios”
+
+**Entrega recibida.** Un ADR de media página. Título: “Adopción de microservicios”. Contexto: “la industria y las best practices recomiendan microservicios para escalar y desacoplar”. Decisión: “partiremos el marketplace en servicios”. Alternativas: “monolito (obsoleto)”. Consecuencias: “mayor agilidad”. Estado: aceptada. Sin escenario, sin medida, sin deuda, sin revisión, sin fitness function.
+
+**Qué falta.** Contexto con fuerzas (11.11, equipo de seis, inventario legacy), no una moda. Una decisión que nombre el límite y los datos, no “partiremos en servicios”. Alternativas del mismo nivel (Redis, réplica, módulo de pagos), no “monolito obsoleto”. Un escenario con medida. Consecuencias de saga, on-call y plataforma, no solo “agilidad”. Deuda, revisión y una fitness function. Sin esos campos el laboratorio no puede evaluar la ADR.
+
+**Por qué no pasa.** “Best practice” no es una fuerza. Microservicios no es una alternativa del mismo nivel que Redis (sección 1: estilo, decisión y táctica no se comparan así). Sin escenario, la ADR no puede fallar: dentro de un año nadie sabrá si había que extraer pagos por PCI o si bastaba un módulo. El laboratorio pide tres ADRs que no se contradigan; este texto ni siquiera es una ADR: es un eslogan.
+
+**Qué entregarías en su lugar.** El ejemplo A, o las tres fichas largas de ADR-010 y ADR-012 más la provisional ADR-018. Si el dominio es banca, el ejemplo B. Cada una nombra una medida, dos alternativas reales y una deuda del tipo “aceptamos X hasta Y”.
 
 ## Glosario
 
@@ -447,4 +559,4 @@ Sustituye números y tecnologías por las de tu sistema real cuando hagas el lab
 
 **Anterior:** [Capítulo 1](capitulo_01.md) — Introducción a la arquitectura de software y principios de diseño
 
-**Siguiente:** [Capítulo 3](capitulo_03.md) — Monolito, monolito modular y microservicios
+**Siguiente:** [Capítulo 3](capitulo_03.md) — Diseño de dominio, DDD y límites internos

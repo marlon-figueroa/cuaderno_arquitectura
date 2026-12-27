@@ -1,293 +1,244 @@
 ---
 chapter: 6
-part: cloud_y_operaciones
+part: estilos_y_patrones
 status: complete
 ---
 
-# Cap. 6: Arquitectura cloud-native, contenedores y orquestación
+# Cap. 6: APIs, integración y ecosistemas
 
 ## Objetivos de aprendizaje
 
 Al terminar este capítulo deberías poder:
 
-- Explicar **cloud-native** como conjunto de prácticas (no como lista de productos) y relacionarlo con los **doce factores**.
-- Contrastar **contenedores** y máquinas virtuales en aislamiento, densidad, arranque e inmutabilidad.
-- Razonar sobre **imágenes**, *registries* y artefactos inmutables (etiquetas frente a *digest*).
-- Describir **Kubernetes** a nivel arquitectónico: *pods*, *services*, *deployments* y *probes* (sin un tutorial de `kubectl`).
-- Decidir cuándo un **service mesh** aporta valor y cuándo es complejidad prematura.
-- Dibujar una **vista de despliegue** del marketplace B2C en contenedores, alineada con C4 del [Capítulo 1](capitulo_01.md).
+- Distinguir contratos **REST**, **GraphQL** y **gRPC**, y elegirlos según consumidores, latencia y acoplamiento.
+- Versionar APIs y evolucionar esquemas sin romper clientes (compatibilidad hacia atrás).
+- Elegir **paginación** por cursor o por offset, y distinguir errores **4xx**, **5xx** y **409** de negocio.
+- Diseñar un **API Gateway** y un **BFF** con autenticación, enrutado y *rate limiting*.
+- Publicar un contrato **AsyncAPI** breve para un webhook de partner (`order.paid`).
+- Comparar integración **punto a punto** frente a un **hub**, y usar **webhooks** con idempotencia.
+- Aplicar una **anti-corruption layer** hacia el inventario legacy del marketplace (introducido en el [Capítulo 1](capitulo_01.md)).
+- Mapear el ecosistema de partners (pasarela de pago, vendedores) y sus contratos públicos.
 
-## 1. Cloud-native como prácticas, no como catálogo
+## 1. Contratos de API: el lenguaje entre sistemas
 
-**Cloud-native** no significa “corrimos un YAML en un clúster”. Significa diseñar el sistema para **elasticidad**, **automatización**, **observabilidad** y **resiliencia** en una plataforma que trata el cómputo como recurso fungible. La Cloud Native Computing Foundation (CNCF) insiste en empaquetar aplicaciones en contenedores, orquestarlas y operarlas con microservicios débilmente acoplados; el riesgo pedagógico es convertir eso en un checklist: Kubernetes + Prometheus + service mesh = arquitectura moderna.
+Una **API** es un contrato: un acuerdo sobre recursos, operaciones, datos, errores y semántica temporal (síncrono, asíncrono, *timeouts*). La arquitectura no “expone endpoints”; decide **quién puede hablar con quién**, con qué garantías y a qué coste de cambio. En el marketplace B2C del [Capítulo 1](capitulo_01.md), el catálogo, el checkout, los pedidos, la pasarela de pago y los vendedores externos no comparten una base de datos: comparten **contratos**.
 
-En este cuaderno, cloud-native es un **conjunto de prácticas** que satisfacen atributos de calidad ([Capítulo 1](capitulo_01.md)):
+Un contrato útil responde a cinco preguntas:
 
-| Práctica | Atributo que sostiene | Contraejemplo |
-|----------|----------------------|---------------|
-| Procesos *stateless* y estado en servicios de datos | Escalabilidad horizontal | Sesión de checkout solo en memoria de un pod |
-| Despliegue automatizado e inmutable | Disponibilidad, rollback | SSH a la VM y “parchear” en caliente |
-| Salud expuesta (*probes*) | Disponibilidad | El orquestador envía tráfico a un proceso colgado |
-| Configuración por entorno, secretos fuera de la imagen | Seguridad, portabilidad | Clave de pasarela *hardcoded* |
-| Logs, métricas y trazas de serie | Observabilidad ([Capítulo 10](capitulo_10.md)) | “Reproducir en local porque prod no se ve” |
+| Pregunta | Ejemplo en el marketplace |
+|----------|---------------------------|
+| ¿Quién es el consumidor? | SPA web, app móvil, partner, servicio interno |
+| ¿Qué operación de negocio representa? | Reservar stock, autorizar cobro, publicar oferta |
+| ¿Qué es estable y qué puede cambiar? | `orderId` estable; campos de promoción extensibles |
+| ¿Qué ocurre si falla o llega tarde? | Reintento idempotente; webhook con *backoff* |
+| ¿Cómo se prueba el acuerdo? | *Contract tests*, ejemplos en OpenAPI o proto |
 
-Puedes ser cloud-native en un monolito modular ([Capítulo 3](capitulo_03.md)) si el despliegue es inmutable, el proceso escala y el estado vive fuera. Puedes **no** serlo con veinte microservicios si cada uno se configura a mano y el failover es un runbook de madrugada.
+No es lo mismo un contrato **público** (vendedores, pasarela) que uno **interno** (catálogo hacia checkout). Los públicos se versionan con más rigor: hay clientes que no controlas. Los internos pueden evolucionar más rápido si equipos y *pipelines* están alineados, pero siguen siendo decisiones caras si cruzan *bounded contexts* (véase [Capítulo 4](capitulo_04.md)).
 
-El [Capítulo 7](capitulo_07.md) llevará estas prácticas a funciones, *edge* y plataformas internas. Aquí el foco es: **contenedores + orquestación** como medio, no como fin.
+### Fuente de verdad del contrato
 
-### El marketplace como carga elástica
+El código no es un buen contrato si cada consumidor interpreta un JSON distinto. Tres artefactos suelen ser la fuente de verdad, según el estilo:
 
-El catálogo tiene picos (rebajas, campañas). El checkout debe protegerse de esos picos. El worker de envíos tolera más latencia. Cloud-native, en este caso, es poder **replicar** el API de catálogo sin tocar el worker, y poder **desplegar** una versión del BFF sin una ventana de mantenimiento de toda la tienda. Eso es un trade-off de coste (más plano de control) frente a time-to-market y resiliencia.
+| Estilo | Artefacto | Qué congela |
+|--------|-----------|-------------|
+| REST / HTTP | OpenAPI (YAML/JSON) | Rutas, verbos, esquemas, códigos |
+| GraphQL | *Schema* (`schema.graphql`) | Tipos, queries, mutaciones, *directives* |
+| gRPC | Protocol Buffers (`.proto`) | Mensajes, RPCs, compatibilidad binaria |
 
-## 2. Los doce factores aplicados al marketplace
-
-La app de los **doce factores** (Adam Wiggins, Heroku) nació para SaaS en PaaS. Sigue siendo un mapa útil: no es una norma ISO, es un conjunto de disciplina operativa. La tabla traduce cada factor a decisiones del marketplace B2C.
-
-| Factor | Idea | En el marketplace |
-|--------|------|-------------------|
-| 1. *Codebase* | Un repo (o un repo por servicio) mapeado a un despliegue | Catálogo, checkout y worker no comparten “el zip de prod” |
-| 2. *Dependencies* | Declaradas y aisladas | `package-lock` / imagen; no “está en el nodo” |
-| 3. *Config* | En el entorno, no en el código | URL del inventario legacy y *feature flags* por *namespace* |
-| 4. *Backing services* | Recursos adjuntos por URL | PostgreSQL, cola, Redis, pasarela: intercambiables por config |
-| 5. *Build, release, run* | Etapas estrictas | Imagen construida en CI; *release* = imagen + config; *run* = pod |
-| 6. *Processes* | Procesos *stateless* | Sesión de carrito en Redis o en el cliente, no en el pod |
-| 7. *Port binding* | El proceso se publica por puerto | El contenedor escucha 8080; el *Service* es el DNS interno |
-| 8. *Concurrency* | Escalar procesos | Réplicas del API; el worker escala por profundidad de cola |
-| 9. *Disposability* | Arranque rápido, apagado elegante | *SIGTERM*: dejar de tomar pedidos y terminar el *in-flight* |
-| 10. *Dev/prod parity* | Mismos backing services en espíritu | Cola real (o equivalente) en *staging*, no “un mock eterno” |
-| 11. *Logs* | Flujo de eventos a stdout | El recolector del clúster indexa; la app no gestiona archivos |
-| 12. *Admin processes* | Tareas de una vez como procesos | Migraciones de esquema como *Job*, no “login al contenedor” |
-
-Tres factores duelen en integraciones reales. **Config**: la ACL hacia el ERP ([Capítulo 5](capitulo_05.md)) necesita endpoints y credenciales distintos por entorno; si eso vive en la imagen, no puedes promover el mismo artefacto. **Disposability**: un checkout que ignora `SIGTERM` corta autorizaciones a medias con la pasarela. **Dev/prod parity**: un mock de webhooks de pago que nunca firma HMAC enseña mal al BFF.
-
-```yaml
-# Release = imagen inmutable + config de entorno (no vive en el Dockerfile)
-catalogApi:
-  image: registry.internal/catalog-api@sha256:9f3c1a
-  env:
-    DATABASE_URL: postgres://catalog-rw.svc:5432/catalog
-    INVENTORY_ACL_URL: http://inventory-acl.svc:8080
-    LOG_LEVEL: info
-```
-
-Los doce factores no exigen Kubernetes. Exigen que **build**, **release** y **run** sean etapas distintas. Kubernetes es una forma de implementar *run* con réplicas y salud. Un PaaS o un servicio de contenedores gestionado puede ser suficiente; el [Capítulo 7](capitulo_07.md) muestra otra forma (*deploy* por invocación).
-
-## 3. Contenedores frente a VMs: imágenes, registries e inmutabilidad
-
-Una **máquina virtual** virtualiza hardware: kernel propio, arranque de minutos, aislamiento fuerte, densidad menor. Un **contenedor** aísla un proceso (namespaces, cgroups) sobre un kernel compartido: arranque en segundos, imágenes por capas, densidad alta. No es que uno “reemplace” al otro: en la nube, los nodos del clúster **son** VMs (o metal) que ejecutan contenedores.
-
-| Dimensión | VM | Contenedor |
-|-----------|----|------------|
-| Unidad | Disco + kernel + SO | Proceso + filesystem de imagen |
-| Arranque | Minutos (típico) | Segundos |
-| Aislamiento | Fuerte (hipervisor) | Bueno, no equivalente a VM |
-| Densidad | Menor | Mayor |
-| Mutabilidad clásica | *Pets*: se parchean | *Cattle*: se sustituye la imagen |
-| Encaja | Isolation de tenant, SO distinto, lift-and-shift | APIs *stateless*, workers, BFF |
-
-El inventario legacy del [Capítulo 1](capitulo_01.md) puede seguir en una VM o un *mainframe* detrás de la ACL. El marketplace nuevo no tiene por qué copiar ese modelo de operación.
-
-### Imagen como artefacto
-
-La imagen es el **binario de despliegue**: código, runtime y dependencias OS mínimas. Buenas prácticas arquitectónicas (no receta de Dockerfile):
-
-- **Una responsabilidad por imagen** alineada al contenedor C4 (API de catálogo distinta del worker de envíos).
-- **Usuario no root**, superficie mínima (*distroless* o equivalente): menos CVE, menos “entro y debugueo en prod”.
-- **Build en CI**, no en el portátil del último en salir el viernes.
-- **Inmutabilidad**: no `apt-get update` dentro del contenedor en ejecución; no montar código de desarrollo en producción.
-
-### Registry y promoción
-
-El **registry** es el repositorio de artefactos (el equivalente a un *artifact repository* para contenedores). Promover “la misma imagen” de *staging* a producción es el factor *build/release/run*: si reconstruyes entre entornos, ya no sabes qué corre.
-
-| Referencia | Ejemplo | Uso |
-|------------|---------|-----|
-| Etiqueta mutable | `catalog-api:latest` o `:staging` | Solo desarrollo local |
-| Etiqueta de *release* | `catalog-api:1.4.2` | Comunicación humana |
-| *Digest* | `catalog-api@sha256:9f3c…` | Fuente de verdad en el *Deployment* |
-
-Desplegar por *digest* evita que alguien *pushee* otra imagen con la misma etiqueta. El *scan* de vulnerabilidades en el registry es táctica de seguridad ([Capítulo 9](capitulo_09.md)), no un extra opcional cuando hay pasarela y datos de compradores.
-
-```mermaid
-flowchart LR
-  ci[Pipeline CI]
-  registry[Registro de imagenes]
-  staging[Namespace staging]
-  prod[Namespace produccion]
-  ci -->|push digest| registry
-  registry -->|mismo artefacto| staging
-  registry -->|mismo artefacto| prod
-```
-
-## 4. Por qué orquestar (y cuándo no)
-
-**Orquestar** es automatizar colocación, salud, reinicio, escalado y publicación de red de muchos contenedores. Kubernetes se volvió el estándar de facto; no es la única orquestación (ECS, Nomad, Cloud Run, App Service). A nivel arquitectónico, orquestas cuando el coste de **no** hacerlo supera el coste del plano de control.
-
-| Problema | Lo que aporta la orquestación | Si no orquestas |
-|----------|-------------------------------|-----------------|
-| Un proceso muere a las 3:00 | Reinicio, *reschedule* | Alerta y persona |
-| Pico de catálogo | Más réplicas del Deployment | VM grande “por si acaso” |
-| Nueva versión | *Rolling update* / canary | Ventana de mantenimiento |
-| Nodo enfermo | Evacuar pods | Recuperación artesanal |
-| DNS interno entre APIs | *Service* estable | IPs en configs |
-
-**Cuándo no** (todavía): un equipo pequeño, un monolito modular, un PaaS que ya da salud y *rollback*, o una carga que encaja en *serverless* ([Capítulo 7](capitulo_07.md)). Adoptar Kubernetes “porque es el currículum” añade API de plataforma, redes, almacenamiento y un modelo mental nuevo. El trade-off es el mismo del [Capítulo 3](capitulo_03.md): no particiones operativas antes de tener dolor real de despliegue.
-
-La pregunta de diseño no es “¿Kubernetes sí o no?”. Es: **¿quién es dueño del *run*?** Si la respuesta es “cada squad con un *Deployment* y un SLO”, el orquestador es el lenguaje común. Si la respuesta es “un único artefacto en un PaaS”, quizá no necesitas exponer *pods* al equipo de checkout.
-
-**Un solo Deployment basta** cuando el monolito modular del [Capítulo 3](capitulo_03.md) aún comparte ciclo de vida, el pico se absorbe con réplicas de *ese* artefacto y no hay un SLO distinto para catálogo frente a checkout. Tres Deployments el día uno son el mismo error que microservicios prematuros: particionas operación antes de tener dolor de *release*. El laboratorio te pide justificar el recorte, no dibujar un clúster de catálogo.
-
-> **Detén y diseña.** Con el C4 del Capítulo 1: ¿cuántos Deployments justificas **hoy** (uno, dos, tres)? Escribe el dolor de *release* que te obliga a partir, o declara que un artefacto basta.
-
-## 5. Kubernetes a nivel arquitectónico
-
-Este apartado nombra primitivas como **estructuras**, no como comandos. Un *cluster* es un conjunto de nodos que ejecutan *pods*. Tú no “eliges el nodo” salvo excepciones (GPU, *taints*); declaras el estado deseado y el plano de control converge.
-
-### Pod, ReplicaSet y Deployment
-
-Un **Pod** es la unidad de despliegue: uno o más contenedores que comparten red y volúmenes, colocados juntos. En el marketplace, un pod de API suele ser **un** contenedor de aplicación; el sidecar aparece cuando hay mesh o un agente de telemetría.
-
-Un **Deployment** declara: “quiero *N* réplicas de esta imagen, reemplazables”. Encapsula la estrategia de actualización. El ReplicaSet es el detalle de implementación; el arquitecto razona en Deployments (o en *Jobs* para lotes).
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: catalog-api
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: catalog-api
-  template:
-    metadata:
-      labels:
-        app: catalog-api
-    spec:
-      containers:
-        - name: catalog
-          image: registry.internal/catalog-api@sha256:9f3c1a
-          ports:
-            - containerPort: 8080
-          readinessProbe:
-            httpGet:
-              path: /health/ready
-              port: 8080
-            periodSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /health/live
-              port: 8080
-            periodSeconds: 15
-```
-
-Tres réplicas no son “alta disponibilidad” por sí solas: si las tres están en una zona y la zona cae, el escenario de calidad del [Capítulo 1](capitulo_01.md) no se cumple. La topología (zonas, *PodDisruptionBudget*) es parte de la vista de despliegue.
-
-### Service e Ingress
-
-Un **Service** da un nombre DNS estable (`catalog-api.svc`) y un conjunto de endpoints (pods *ready*). El BFF no conoce IPs. Tipos habituales: *ClusterIP* (interno), *LoadBalancer* / **Ingress** (borde HTTP). El Ingress es el primo del API Gateway del [Capítulo 5](capitulo_05.md): a veces el gateway **es** un Deployment detrás del Ingress; a veces el Ingress + *policies* cubren TLS y enrutado y el gateway de producto vive más arriba.
-
-No confundas **Service** de Kubernetes con “microservicio”. El primero es un objeto de red; el segundo es un límite de equipo y de despliegue ([Capítulo 3](capitulo_03.md)).
-
-### Probes: listo, vivo, arrancando
-
-Las **probes** son tácticas de disponibilidad:
-
-| Probe | Pregunta | Si falla |
-|-------|----------|----------|
-| *Readiness* | ¿Puedo recibir tráfico? | Se saca del Service; no se mata el pod |
-| *Liveness* | ¿Estoy irrecuperable? | Se reinicia el contenedor |
-| *Startup* | ¿Sigo arrancando? | Retrasa liveness (útil si el runtime es lento) |
-
-Un error clásico: *liveness* que consulta la base de datos. Si PostgreSQL tiembla, Kubernetes mata y reinicia APIs, amplificando el incidente. *Readiness* puede depender de dependencias críticas del checkout; *liveness* debería detectar **deadlock** del proceso, no un *timeout* del ERP legacy.
+Esos artefactos alimentan *stubs*, validación en el borde y pruebas. Duplicar el contrato “a mano” en una wiki y en el código es la forma más rápida de mentir a los consumidores.
 
 ```typescript
-app.get("/health/live", (_req, res) => {
-  res.status(200).send("ok");
-});
-
-app.get("/health/ready", async (_req, res) => {
-  const dbOk = await pingDatabase();
-  if (!dbOk) return res.status(503).send("not-ready");
-  res.status(200).send("ready");
-});
+// Puerto de dominio: el checkout no conoce Stripe ni Adyen
+interface PaymentGateway {
+  authorize(cmd: AuthorizePayment): Promise<PaymentIntent>;
+  capture(intentId: string): Promise<CaptureResult>;
+}
 ```
 
-El worker de la cola: *readiness* falso mientras no pueda consumir; no lo pongas detrás del mismo Service que el API síncrono.
+La inversión de dependencias del [Capítulo 1](capitulo_01.md) se aplica aquí: el dominio habla un puerto; el adaptador habla REST o gRPC hacia la pasarela real.
+
+### REST, GraphQL y gRPC en una mirada
+
+| Criterio | REST | GraphQL | gRPC |
+|----------|------|---------|------|
+| Modelo | Recursos y verbos HTTP | Grafo de tipos y consultas | RPC con mensajes binarios |
+| Forma del payload | JSON (habitual) | JSON (habitual) | Protobuf (binario) |
+| Consumidores típicos | Web, partners, públicos | BFF, móviles, agregación | Servicio a servicio |
+| Caché HTTP | Natural (GET, ETag) | Más difícil (POST único) | No aplica el mismo modelo |
+| Streaming | Limitado (SSE, chunked) | *Subscriptions* | Streams bidireccionales |
+| Herramientas de borde | Maduras (API Gateway) | Gateway + complejidad de query | Sidecar / mesh, HTTP/2 |
+| Acoplamiento | Medio (URL + esquema) | Alto si el esquema crece sin gobierno | Alto en `.proto` compartido |
+
+Ninguno es “el correcto”. En el marketplace suele convivir: REST público para partners, GraphQL (o REST agregado) en el BFF web/móvil, y gRPC entre checkout e inventario cuando la latencia y el contrato cerrado importan.
+
+## 2. REST en el marketplace: recursos, semántica e idempotencia
+
+REST no es “JSON por HTTP”. Es modelar **recursos** con identificadores estables, usar la semántica de los verbos y hacer explícitos los errores. Un listado de productos no es un RPC `getProducts()` disfrazado: es `GET /v1/products` con paginación, filtros y caché.
+
+### Recursos del marketplace (extracto)
+
+| Recurso | Operaciones habituales | Notas |
+|:--------------------------|:-----------------------|:-----------------------------------------------|
+| `/v1/products` | GET lista, GET por id | Lectura intensa; candidata a caché (Cap. 1) |
+| `/v1/carts/{id}` | GET, PATCH | Estado de sesión; no es el pedido |
+| `/v1/orders` | POST crear, GET por id | POST debe ser **idempotente** con clave |
+| `/v1/orders/{id}/` `cancellations` | POST | Subrecurso: acción con efecto de negocio |
+| `/v1/vendors/{id}/` `offers` | PUT/PATCH | El vendedor es dueño del *offer*, no del catálogo canónico |
+
+: Recursos del marketplace {tbl-colwidths="[36,28,36]"}
+
+Evita verbos en la URL (`/createOrder`). Si la operación no encaja en un recurso, suele ser un **comando** (POST a un subrecurso) o un evento ([Capítulo 5](capitulo_05.md)), no un GET con efectos.
+
+### Idempotencia en cobros y pedidos
+
+Crear un pedido o autorizar un pago **no** es seguro de reintentar sin diseño. La red, el API Gateway y el cliente reenviarán. El contrato debe incluir una clave de idempotencia (`Idempotency-Key`) cuyo alcance sea el consumidor y la operación.
+
+```yaml
+openapi: 3.1.0
+info:
+  title: Marketplace Orders API
+  version: "1.3.0"
+paths:
+  /v1/orders:
+    post:
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrder"
+      responses:
+        "201":
+          description: Pedido creado o replay de la misma clave
+        "409":
+          description: Clave reutilizada con cuerpo distinto
+```
+
+El mismo cuerpo + la misma clave = la misma respuesta. Un cuerpo distinto con la misma clave = conflicto. Sin esta regla, un doble clic en checkout duplica cobros.
+
+> **Detén y diseña.** Escribe la `Idempotency-Key` de `POST /v1/orders` en tu marketplace: qué incluye (`userId`, carrito, monto) y qué pasa si el segundo POST trae otro cuerpo. Una frase basta.
+
+### Errores y compatibilidad de forma
+
+Un modelo de error estable (`code`, `message`, `details`) es parte del contrato. Cambiar `stock_insufficient` a `inventory.outOfStock` sin periodo de deprecación rompe *fronts* y partners. Los códigos HTTP comunican la clase (4xx cliente, 5xx servidor); el `code` de negocio permite ramificar sin *parsear* texto libre.
+
+### Paginación: cursor frente a offset
+
+Un listado de catálogo o de “mis pedidos” no devuelve la tabla entera. El contrato de página es tan parte de la API como el recurso. Dos estilos habituales:
+
+| Estilo | Cómo pide el cliente | Encaja | Riesgo |
+|--------|----------------------|--------|--------|
+| **Offset** (`?page=3&size=20` o `offset=40`) | “Dame el salto N” | Backoffice pequeño, páginas numeradas, saltar a la página 12 | En catálogo vivo, un alta desplaza filas: ves duplicados o huecos; `OFFSET 100000` es caro |
+| **Cursor** (`?cursor=eyJvcmRlcklkIjoiODg5MSJ9&limit=20`) | “Sigue desde este punto opaco” | Feeds, “mis pedidos”, catálogo con altas constantes | No saltas a la página 47; el cursor debe ser estable (clave + desempate) |
+
+En el marketplace, la SPA de búsqueda y el historial del comprador piden **cursor**: el catálogo se mueve mientras paginas. El backoffice de soporte, con pocos miles de filas y necesidad de “página 4”, puede usar offset. El cursor es opaco: el cliente no parsea el Base64; lo reenvía. Incluye orden (`created_at`, `orderId`) para que dos pedidos del mismo segundo no se pisen.
+
+```yaml
+# GET /v1/orders?limit=20&cursor=...
+components:
+  schemas:
+    OrderPage:
+      type: object
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderSummary"
+        page:
+          type: object
+          required: [limit]
+          properties:
+            limit: { type: integer, maximum: 50 }
+            nextCursor: { type: string, nullable: true }
+```
+
+`limit` tiene techo (aquí 50). Sin techo, un partner pide `limit=10000` y convierte el listado en un *dump*. El Capítulo 7 proyecta “mis pedidos”; esta API lee esa proyección o el registro, con la frescura ya decidida. GraphQL usa `first`/`after` (cursor) por la misma razón: `search(q, first: 20, after: $cursor)`.
+
+El cursor se firma o se cifra si no quieres que el cliente invente posiciones. Un cursor caducado (el pedido ancla se borró, o cambió el orden) responde 400 `page.cursor_invalid`, no una página vacía silenciosa. Orden estable: `ORDER BY created_at DESC, order_id DESC`. Sin desempate, dos pedidos del mismo milisegundo saltan o se duplican al pasar de página.
+
+Offset sigue siendo válido en un informe de soporte con filtro de fechas cerrado y `COUNT` barato. Documenta el techo: `page` máximo, o prohíbe `offset > 1000`. Un partner que recorre el catálogo entero para sincronizar ofertas no debería paginar la API pública de la SPA: o hay un *feed* de cambios (`updatedSince` + cursor) o un webhook `offer.updated`. Recorrer `OFFSET` creciente sobre un catálogo vivo es el síntoma de que faltaba un contrato de sincronización.
+
+Caché: una página por cursor es menos cacheable en CDN que `GET /v1/products/{id}`, pero la primera página del listado anónimo sí puede ir a CDN con TTL corto (ADR-012, Capítulo 7). No caches páginas autenticadas de “mis pedidos” en una clave compartida.
+
+### 4xx, 5xx y 409 de negocio en el checkout
+
+El código HTTP dice **quién debe actuar**. Un 4xx: el cliente puede corregir (cuerpo, auth, conflicto de clave). Un 5xx: el servidor o un dependiente falló; el cliente reintenta con la misma `Idempotency-Key` si la operación es un POST de cobro. Un **409** no es “error del servidor”: es un **conflicto de negocio** o de idempotencia. Tratarlo como 500 dispara reintentos ciegos y tickets falsos.
+
+| Situación en checkout | HTTP | `code` de negocio | ¿Reintentar? | Qué ve el comprador |
+|-----------------------|------|-------------------|--------------|---------------------|
+| Cuerpo sin `cartId` | 400 | `checkout.invalid_body` | No | Formulario incompleto |
+| Token caducado | 401 | `auth.unauthenticated` | Tras renovar sesión | Login |
+| Carrito de otro comprador | 403 | `checkout.forbidden` | No | No autorizado |
+| Pedido inexistente | 404 | `order.not_found` | No | No encontrado |
+| Misma `Idempotency-Key`, cuerpo distinto | 409 | `idempotency.conflict` | No | Error de cliente; no segundo cobro |
+| Stock insuficiente al reservar | 409 | `stock.insufficient` | No (salvo nueva reserva) | “Ya no hay unidades” |
+| Pedido ya cancelado | 409 | `order.not_payable` | No | Estado incompatible |
+| Rate limit | 429 | `rate.limited` | Sí, tras `Retry-After` | Espera breve |
+| Pasarela 503 / breaker abierto | 503 | `payment.unavailable` | Sí, misma clave, backoff | “No pudimos cobrar; reintenta” |
+| Timeout interno no clasificado | 500 | `internal.error` | Con cuidado e idempotencia | Error genérico; soporte mira traza |
+
+```json
+{
+  "code": "stock.insufficient",
+  "message": "No hay unidades suficientes para una o mas lineas.",
+  "details": [{ "sku": "SKU-19", "requested": 2, "available": 0 }]
+}
+```
+
+Un 409 `stock.insufficient` es el invariante del Capítulo 5 traducido a HTTP: el pedido no se vendió de más. Un 503 `payment.unavailable` es el Circuit Breaker: el checkout no inventó “pagado”. Mezclar ambos en un 500 genérico obliga a la SPA a parsear `message`. El *contract test* del laboratorio debe fallar si `POST /v1/orders` devuelve 500 para stock agotado.
+
+La SPA ramifica por `code`, no por el texto. `stock.insufficient` muestra las líneas y ofrece quitar unidades. `payment.unavailable` ofrece reintentar el mismo intento (misma `Idempotency-Key`). `idempotency.conflict` es un bug de cliente: no se reintenta con otro cuerpo bajo la misma clave. Un 409 de negocio **no** abre el Circuit Breaker: el dependiente respondió bien; el invariante rechazó. Un 503 **sí** cuenta como fallo del breaker. Esa distinción evita abrir el circuito porque se agotó un SKU en rebajas.
+
+Idempotencia y códigos: el replay de un POST exitoso devuelve el mismo 201 (o 200) y el mismo cuerpo. El replay mientras el primero sigue en vuelo puede ser 409 `idempotency.in_progress` o esperar, pero se documenta. Un timeout de red **después** de capturar no autoriza a la SPA a crear otro pedido con otra clave: consulta `GET /v1/orders/{id}` o reintenta la misma clave. El Capítulo 5 ya lo dijo para el cobro; aquí es contrato HTTP.
 
 ```mermaid
-flowchart TB
-  ingress[Ingress TLS]
-  svcApi[Service catalog-api]
-  podA[Pod replica A]
-  podB[Pod replica B]
-  podC[Pod no ready]
-  ingress --> svcApi
-  svcApi --> podA
-  svcApi --> podB
-  svcApi -.-> podC
+flowchart TD
+  postOrder[POST v1 orders]
+  postOrder --> bodyOk{Cuerpo y auth validos?}
+  bodyOk -->|No| err4xx[4xx cliente corrige]
+  bodyOk -->|Si| stockOk{Reserva de stock?}
+  stockOk -->|Conflicto| err409[409 stock insufficient]
+  stockOk -->|Ok| payOk{Pasarela y breaker?}
+  payOk -->|Caida| err503[503 payment unavailable]
+  payOk -->|Capturado| ok201[201 pedido pagado]
 ```
 
-### Config, secretos y estado
+## 3. GraphQL y gRPC: cuándo compensan su coste
 
-*ConfigMap* y *Secret* materializan el factor 3. Los secretos en etcd no son un vault: para pasarela de pago y claves HMAC de webhooks ([Capítulo 5](capitulo_05.md)), el patrón maduro es un gestor de secretos y rotación, no un YAML en Git. El estado (PostgreSQL de pedidos, Redis de carrito, cola) suele ser **servicio gestionado** fuera del clúster o un operador con persistencia; tratar la base como un pod efímero sin plan de *backup* es un anti-patrón.
+### GraphQL en el BFF
 
-## 6. Service mesh como opción, no como requisito
+La SPA y la app móvil no necesitan el mismo grafo de datos. GraphQL brilla cuando el consumidor **agrega** catálogo, precio, disponibilidad y *badges* de envío en una ronda, y cuando los equipos de cliente evolucionan pantallas más rápido que los recursos REST internos.
 
-Un **service mesh** (Istio, Linkerd, Cilium service mesh, etc.) inserta un plano de datos —habitualmente *sidecar* o eBPF— entre tus pods: mTLS, reintentos, *timeouts*, *circuit breaking*, *traffic splitting* y métricas de enlace. Es tentador porque promete “resiliencia sin tocar el código”.
+```graphql
+# schema.graphql (extracto conceptual en el BFF)
+type Product {
+  id: ID!
+  title: String!
+  price: Money!
+  availability: Availability
+}
 
-También introduce: otra API, otra causa de latencia, certificados, políticas opacas y un equipo que debe entender el mesh **además** de la app. Muchos marketplaces operan años con Ingress, *timeouts* en el cliente HTTP, *probes* y un API Gateway. El mesh no es el siguiente paso obligatorio después de “ya tenemos Kubernetes”.
-
-> **Detén y diseña.** Si tu dolor actual es “no vemos trazas”, ¿invertirías primero en OpenTelemetry o en un sidecar? Una frase, con el coste que pagas.
-
-| Necesidad | ¿Mesh? | Alternativa más simple |
-|-----------|--------|------------------------|
-| TLS de borde | No | Ingress / Gateway |
-| mTLS este-oeste entre muchos servicios | Candidato | Mesh o mTLS en la app ([Capítulo 9](capitulo_09.md)) |
-| Canary 5 % / 95 % | Candidato | Gateway, *flag* o dos Services |
-| Reintentos HTTP genéricos | Cuidado | Reintentos en el cliente **con idempotencia** |
-| Observabilidad L7 entre 40 servicios | Candidato | OpenTelemetry en proceso primero |
-| Tres Deployments y un worker | Prematuro | Service + Ingress |
-
-Los reintentos en el mesh **sin** idempotencia duplican `POST /v1/orders` ([Capítulo 5](capitulo_05.md)). El mesh no entiende de *Idempotency-Key*. Igual que el Circuit Breaker del [Capítulo 1](capitulo_01.md), los *timeouts* y reintentos son tácticas: hay que acotarlas al contrato.
-
-```mermaid
-flowchart LR
-  bff[BFF]
-  sidecarA[Sidecar opcional]
-  api[Catalog API]
-  sidecarB[Sidecar opcional]
-  bff --> sidecarA
-  sidecarA -->|mTLS| sidecarB
-  sidecarB --> api
+type Query {
+  product(id: ID!): Product
+  search(q: String!, first: Int = 20): ProductConnection!
+}
 ```
 
-Criterio de adopción: más de un puñado de servicios síncronos, requisito explícito de mTLS uniforme, y un equipo de plataforma que opere el plano de control. Si el dolor es “no vemos trazas”, invierte en instrumentación, no en sidecar. El [Capítulo 9](capitulo_09.md) cubrirá identidad de servicio; el [Capítulo 10](capitulo_10.md), la telemetría.
+Costes reales: autorización **por campo**, queries costosas (`first: 10000`), caché más difícil que en GET REST, y un esquema que se convierte en un modelo canónico accidental si nadie lo gobierna. Un BFF GraphQL **no** sustituye el catálogo interno: lo *orquesta*.
 
-## 7. Vista de despliegue del marketplace
+### gRPC entre servicios
 
-El [Capítulo 1](capitulo_01.md) distinguió vistas de módulos, de componentes y de **despliegue**. En contenedores, la vista de despliegue responde: qué imagen, cuántas réplicas, qué *Service*, qué datos, qué zona, qué *namespace*.
+gRPC encaja en llamadas **internas**, de baja latencia, con contrato cerrado: checkout pregunta stock al adaptador de inventario; el worker de envíos confirma con el servicio de pedidos. Protobuf fuerza tipos y da compatibilidad binaria si respetas las reglas de campos (añadir opcionales, no reutilizar *tags*).
 
-![Figura 6.1 — El registro entrega imagenes por digest al cluster; Ingress y Services publican Web, API y Worker con probes; PostgreSQL y la cola viven como backing services.](imagenes/fig06_despliegue_contenedores.svg)
-
-### Mapeo C4 contenedor → Kubernetes
-
-| Contenedor C4 (Cap. 1) | Carga en el clúster | Notas |
-|------------------------|---------------------|-------|
-| SPA Web | Deployment estático o CDN | A menudo **fuera** del clúster (CDN); si no, Nginx/unipack |
-| BFF / API HTTP | Deployment + Service + Ingress | *Readiness* a BD y ACL |
-| Worker de envíos | Deployment (o *consumer* HPA) | Escala por métrica de cola, no por CPU sola |
-| PostgreSQL | Servicio gestionado | *Backup*, multi-AZ; no un pod olvidado |
-| Cola de eventos | Servicio gestionado o clúster dedicado | El [Capítulo 4](capitulo_04.md) define el contrato, no el YAML |
-| ACL inventario | Deployment interno | *Timeouts* agresivos; *circuit breaker* |
-
-*Namespaces* (`staging`, `prod`, a veces por dominio) aíslan config y cuotas. No son *bounded contexts* por arte de magia: un namespace `checkout` que importa secretos de catálogo “por comodidad” reproduce el acoplamiento del monolito.
-
-### Escalado y actualizaciones
-
-- **HPA** (Horizontal Pod Autoscaler): réplicas según CPU, RPS o profundidad de cola. El catálogo escala distinto que el checkout (proteger el camino de dinero).
-- **Rolling update**: *maxUnavailable* / *maxSurge* y *PodDisruptionBudget* para no dejar el checkout en cero pods durante un *drain*.
-- **Canary**: una revisión recibe 5 % del tráfico; el mesh o el gateway cortan si el error rate sube.
+Trade-off: peor experiencia para partners (herramientas HTTP/JSON, *debugging* en el navegador) y más fricción en el API Gateway clásico. No expongas gRPC como API pública del marketplace salvo que el partner sea un sistema, no un equipo web.
 
 ```mermaid
 %% bw
@@ -296,184 +247,551 @@ El [Capítulo 1](capitulo_01.md) distinguió vistas de módulos, de componentes 
   'primaryColor': '#ffffff',
   'primaryTextColor': '#000000',
   'primaryBorderColor': '#000000',
-  'secondaryColor': '#ffffff',
-  'secondaryTextColor': '#000000',
-  'secondaryBorderColor': '#000000',
-  'tertiaryColor': '#ffffff',
-  'tertiaryTextColor': '#000000',
-  'tertiaryBorderColor': '#000000',
   'lineColor': '#000000',
   'textColor': '#000000',
   'mainBkg': '#ffffff',
   'nodeBorder': '#000000',
-  'clusterBkg': '#ffffff',
   'edgeLabelBackground': '#ffffff'
-}}}%%
+}, 'flowchart': {'useMaxWidth': false, 'nodeSpacing': 56, 'rankSpacing': 64}}}%%
 flowchart LR
-  usuario[Comprador]
-  cdn[CDN SPA]
-  ing[Ingress]
-  bff[BFF Deployment]
-  cat[Catalog Deployment]
-  chk[Checkout Deployment]
-  wrk[Worker Deployment]
-  pg[(PostgreSQL)]
-  cola[Cola]
-  acl[ACL Deployment]
-  usuario --> cdn
-  usuario --> ing --> bff
-  bff --> cat
-  bff --> chk
-  chk --> pg
-  chk --> acl
-  chk --> cola --> wrk
+  spaWeb[SPA Web]
+  appMovil[App movil]
+  bffWeb[BFF Web]
+  bffMovil[BFF Movil]
+  apiGw[API Gateway]
+  catalogo[Catalogo REST]
+  checkout[Checkout gRPC]
+  spaWeb --> bffWeb
+  appMovil --> bffMovil
+  bffWeb --> apiGw
+  bffMovil --> apiGw
+  apiGw --> catalogo
+  apiGw --> checkout
   classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
-  class usuario,cdn,ing,bff,cat,chk,wrk,pg,cola,acl bw
+  class spaWeb,appMovil,bffWeb,bffMovil,apiGw,catalogo,checkout bw
   linkStyle default stroke:#000000,stroke-width:1.5px
 ```
 
-Esta vista no sustituye el mapa de APIs del [Capítulo 5](capitulo_05.md): una es **contratos**, la otra es **dónde corren**. Ambas deben nombrarse juntas en una mini-ADR cuando cambias de VM a clúster o de un Deployment a cinco.
+La figura resume una decisión frecuente: **diversidad en el borde, pocos protocolos hacia el dominio**.
 
-## 8. Operar el *run*: coste, equipos y camino al serverless
+## 4. Versionado y compatibilidad
 
-Orquestar bien es un problema de **gobierno** tanto como de YAML. Cada Deployment nuevo es una unidad que pide SLO, alertas, *pipeline* y alguien despierto cuando el *probe* falla. El [Capítulo 3](capitulo_03.md) avisaba de microservicios prematuros; el síntoma en este capítulo es el “diagrama de cajas Kubernetes” con más servicios que personas.
+Versionar no es poner `/v2` en cada cambio de campo. Es una política de **compatibilidad** más un calendario de deprecación. El atributo de calidad aquí es **mantenibilidad de consumidores** frente a **velocidad de evolución** del proveedor ([Capítulo 1](capitulo_01.md), trade-offs).
 
-Trade-offs que conviene dejar escritos:
+### Cambios compatibles e incompatibles
 
-| Decisión | Ganas | Pagas |
-|----------|-------|-------|
-| Clúster propio (EKS/GKE/AKS o *on-prem*) | Control, densidad | Plano de control, *upgrades*, red |
-| PaaS de contenedores | Menos operación de nodos | Menos primitivas, *vendor* |
-| Un Deployment (monolito modular) | Operación simple | Escalado homogéneo |
-| Varios Deployments | Escalado y *release* independientes | Malla de *Services*, contratos |
-| Mesh desde el día uno | mTLS uniforme (en teoría) | Complejidad antes de tráfico real |
-| Datos en el clúster | Latencia, un solo proveedor | Estado, *backup*, *upgrades* dolorosos |
+| Tipo de cambio | ¿Rompe clientes? | Ejemplo |
+|----------------|------------------|---------|
+| Añadir campo opcional en JSON | No, si ignoran desconocidos | `badges: ["express"]` |
+| Añadir valor de enumeración | A veces | Nuevo `status: HELD` |
+| Renombrar o quitar campo | Sí | `title` → `name` |
+| Cambiar semántica de un código | Sí | `201` ahora significa “aceptado asíncrono” |
+| Cambiar URL o verbo | Sí | `POST /orders` → `PUT /orders` |
 
-El coste cloud no es solo el nodo: imágenes grandes, réplicas ociosas, *LoadBalancers* por ambiente, *logs* sin retención. Elasticidad mal gobernada es la factura de las rebajas **y** del fin de semana vacío.
+Regla práctica: los clientes **deben ignorar campos desconocidos**; el servidor **no debe exigir** campos nuevos en la misma versión mayor. En Protobuf: no reutilices números de campo; marca *deprecated* antes de retirar.
 
-Hacia el [Capítulo 7](capitulo_07.md): cargas esporádicas (generar factura PDF, *webhooks* de partner con *burst*) pueden salir del Deployment siempre-encendido hacia funciones. El worker de envíos puede quedarse en el clúster si el *throughput* es continuo. Cloud-native no obliga a un único runtime.
+### Estrategias de versionado
+
+| Estrategia | Cómo se ve | Encaja cuando… | Riesgo |
+|------------|------------|----------------|--------|
+| URL (`/v1`, `/v2`) | Explícita para partners | Contratos públicos, SLAs | Duplicar superficie para siempre |
+| Cabecera (`Accept-Version`) | Una ruta, varias versiones | Mismo recurso, evoluciones | Más difícil de probar a ojo |
+| Evolución compatible sin versión mayor | Un solo contrato | APIs internas disciplinadas | Un cambio “pequeño” rompe a todos |
+
+En el marketplace: **`/v1` para partners y pasarela**; evolución aditiva en APIs internas con *contract tests*. Una v2 se justifica cuando el modelo de negocio cambia (por ejemplo, pedidos multi-vendedor con *split payment*), no cuando un campo se llama distinto.
 
 ```typescript
-interface RuntimePort {
-  kind: "deployment" | "job" | "function";
-  sla: { p95ms: number; availability: string };
-}
+type OrderV1 = {
+  id: string;
+  status: "CREATED" | "PAID" | "SHIPPED";
+  total: Money;
+};
 
-const catalog: RuntimePort = {
-  kind: "deployment",
-  sla: { p95ms: 300, availability: "99.9%" },
+// Compatible: nuevo campo opcional, mismos estados
+type OrderV1_1 = OrderV1 & {
+  estimatedDelivery?: string;
 };
 ```
 
-Ese tipo no existe en Kubernetes: existe en tu cuaderno de decisiones. El orquestador ejecuta; la arquitectura elige **qué** merece un Deployment.
+Deprecación: anuncia fecha, métricas de uso por consumidor, y un periodo en el que v1 y v1.1 coexisten. Sin observabilidad de quién llama qué, la v2 es un acto de fe.
+
+## 5. API Gateway, BFF y *rate limiting*
+
+El **API Gateway** es el borde HTTP del sistema: TLS, autenticación, enrutado, cuotas, correlación de trazas y, a menudo, transformación ligera. No es el lugar para reglas de precio o de stock. Si el gateway conoce “cómo se calcula el envío”, has movido dominio al borde y cada cambio de negocio exige redeploy del perímetro.
+
+### Qué sí y qué no en el gateway
+
+| Sí (preocupaciones transversales) | No (dominio) |
+|-----------------------------------|--------------|
+| Autenticación y validación de *tokens* | Cálculo de descuentos |
+| *Rate limiting* y *throttling* | Orquestación de sagas de pedido |
+| Enrutado `/v1/catalog/**` | Traducir el modelo SAP a dominio (eso es ACL) |
+| Terminación TLS, CORS | Persistir pedidos |
+| Cabeceras de correlación | Decidir el transportista |
+
+El detalle de identidad, mTLS y secretos se profundiza en el [Capítulo 12](capitulo_12.md). Aquí basta: el gateway **aplica** política; no la inventa ad hoc por *endpoint*.
+
+> **Detén y diseña.** ¿El gateway de tu mapa calcula precios o stock? Si la respuesta es sí, esa regla debe bajar al dominio: anótalo como olor para el laboratorio.
+
+### Backend for Frontend (BFF)
+
+Un **BFF** es una API pensada para **un tipo de cliente**. El BFF web agrega listados, sesión y fragmentos de CMS. El BFF móvil recorta payloads y usa *push*. El BFF de partners no existe como “página”: es un producto de API con *scopes* y webhooks.
+
+```mermaid
+%% bw
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#ffffff',
+  'primaryColor': '#ffffff',
+  'primaryTextColor': '#000000',
+  'primaryBorderColor': '#000000',
+  'lineColor': '#000000',
+  'textColor': '#000000',
+  'mainBkg': '#ffffff',
+  'nodeBorder': '#000000',
+  'edgeLabelBackground': '#ffffff'
+}, 'flowchart': {'useMaxWidth': false, 'nodeSpacing': 70, 'rankSpacing': 70}}}%%
+flowchart TB
+  spa[SPA Web]
+  movil[App movil]
+  partner[Partner vendedor]
+  bffWeb[BFF Web]
+  bffMovil[BFF Movil]
+  gw[API Gateway]
+  cat[Catalogo]
+  chk[Checkout]
+  spa --> bffWeb --> gw
+  movil --> bffMovil --> gw
+  partner --> gw
+  gw --> cat
+  gw --> chk
+  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
+  class spa,movil,partner,bffWeb,bffMovil,gw,cat,chk bw
+  linkStyle default stroke:#000000,stroke-width:1.5px
+```
+
+Sin BFF, la SPA acaba haciendo ocho *round-trips* o el catálogo acaba con un DTO “para la home” que no sirve a nadie más. El anti-patrón simétrico es un único “BFF dios” que conoce todas las pantallas de todos los canales.
+
+### *Rate limiting*
+
+Limitar ritmo protege disponibilidad y coste. No es un detalle de infraestructura: es un escenario de calidad (“en rebajas, un *scraper* no tumba el checkout”).
+
+| Dimensión | Ejemplo marketplace |
+|-----------|---------------------|
+| Clave | `consumerId`, IP, `userId`, API key de partner |
+| Ventana | 120 lecturas/min en catálogo público; 10 POST/s en checkout |
+| Respuesta | `429` + `Retry-After` |
+| Excepciones | Tráfico interno de BFF con cuota más alta |
+
+```yaml
+rateLimits:
+  - id: publicCatalog
+    window: 1m
+    maxRequests: 120
+    key: consumerId
+  - id: checkoutWrite
+    window: 1s
+    maxRequests: 10
+    key: userId
+  - id: partnerIngest
+    window: 1h
+    maxRequests: 5000
+    key: apiKey
+```
+
+Combina cuotas con *circuit breaker* y *timeouts* del [Capítulo 5](capitulo_05.md): un partner lento no debe agotar hilos del gateway. El *bulkhead* (aislar pools) evita que el catálogo público se coma el presupuesto del checkout.
+
+## 6. Integración: punto a punto, hub y webhooks
+
+Integrar es decidir **topología** y **tiempo**. Dos servicios que se llaman HTTP en cadena son integración **punto a punto**. Tres partners que publican al mismo *broker* o *event bus* se acercan a un **hub**. Los **webhooks** son HTTP *push* hacia un consumidor que no quieres acoplar a tu bus interno.
+
+### Punto a punto frente a hub
+
+```mermaid
+flowchart LR
+  subgraph p2p [Punto a punto]
+    chkA[Checkout]
+    payA[Pasarela]
+    invA[Inventario]
+    vendA[Vendedor]
+    chkA --> payA
+    chkA --> invA
+    chkA --> vendA
+  end
+  subgraph hub [Hub de integracion]
+    chkB[Checkout]
+    busB[Hub eventos]
+    payB[Pasarela]
+    invB[Inventario]
+    vendB[Vendedor]
+    chkB --> busB
+    busB --> payB
+    busB --> invB
+    busB --> vendB
+  end
+```
+
+| | Punto a punto | Hub (eventos / broker) |
+|--|---------------|-------------------------|
+| Acoplamiento | Alto: cada nuevo destino toca al origen | Bajo: se suscribe quien necesita |
+| Operación | Fácil de seguir en un par | Requiere esquema, DLQ, replay |
+| Encaja | 2–3 integraciones estables | Muchos consumidores, auditoría |
+| Riesgo | “Espagueti” de HTTP | Complejidad del [Capítulo 5](capitulo_05.md) |
+
+En el marketplace: checkout **sí** llama a la pasarela de forma síncrona para autorizar (el comprador espera). Notificar al vendedor, al motor de fraude y al analítico **no** debe ser tres HTTP más en esa misma petición: ahí el hub (o al menos una cola) paga su coste.
+
+Un ESB clásico que contiene reglas de negocio es un hub que se convierte en monolito de integración. Prefiere un *broker* tonto y consumidores inteligentes, o un iPaaS solo para partners que no puedes reescribir.
+
+### Webhooks
+
+Un webhook es: “cuando ocurra X, POST JSON a la URL que registraste”. Los vendedores reciben `order.paid`; la pasarela nos llama `payment.succeeded`. El contrato incluye firma HMAC, reintentos, *timeout* corto y **idempotencia** en el receptor (el mismo evento puede llegar dos veces).
+
+```typescript
+type OrderPaidWebhook = {
+  id: string;
+  type: "order.paid";
+  occurredAt: string;
+  data: { orderId: string; vendorId: string };
+};
+
+async function handleVendorWebhook(evt: OrderPaidWebhook): Promise<void> {
+  if (await alreadyProcessed(evt.id)) return;
+  await markProcessed(evt.id);
+  await notifyVendor(evt.data);
+}
+```
+
+No uses webhooks como cola interna entre tus propios servicios: perderás orden, *backpressure* y trazas. Para eso está el estilo del [Capítulo 5](capitulo_05.md). Los webhooks son el adaptador hacia **sistemas que no son tuyos**. Recibir esos POST con *burst* irregular es un candidato a runtime por invocación en el [Capítulo 9](capitulo_09.md); el contrato (firma, idempotencia, `eventId`) no cambia.
+
+### Contrato AsyncAPI breve: `order.paid` al vendedor
+
+OpenAPI congela el HTTP síncrono. El webhook al vendedor es un **mensaje**: canal, payload, cabeceras de firma y semántica de reintento. Un extracto **AsyncAPI** hace ese acuerdo tan revisable como el YAML de Orders. No sustituye al bus interno; documenta el adaptador de salida.
+
+```yaml
+asyncapi: 3.0.0
+info:
+  title: Marketplace Vendor Webhooks
+  version: 1.1.0
+channels:
+  vendorOrderPaid:
+    address: https://{vendorHost}/hooks/order-paid
+    messages:
+      orderPaid:
+        $ref: "#/components/messages/OrderPaid"
+operations:
+  sendOrderPaid:
+    action: send
+    channel:
+      $ref: "#/channels/vendorOrderPaid"
+    messages:
+      - $ref: "#/channels/vendorOrderPaid/messages/orderPaid"
+components:
+  messages:
+    OrderPaid:
+      name: order.paid
+      headers:
+        type: object
+        required: [X-Event-Id, X-Signature]
+        properties:
+          X-Event-Id: { type: string }
+          X-Signature: { type: string, description: HMAC del cuerpo }
+      payload:
+        type: object
+        required: [id, type, occurredAt, data]
+        properties:
+          id: { type: string }
+          type: { type: string, const: order.paid }
+          occurredAt: { type: string, format: date-time }
+          data:
+            type: object
+            required: [orderId, vendorId, amount]
+            properties:
+              orderId: { type: string }
+              vendorId: { type: string }
+              amount:
+                type: object
+                required: [cents, currency]
+                properties:
+                  cents: { type: integer }
+                  currency: { type: string }
+              promisedShipBy: { type: string, format: date }  # v1.1 opcional
+```
+
+El vendedor responde 2xx para ack. 5xx o timeout: reintento con backoff, mismo `X-Event-Id`. 4xx persistente (URL muerta, firma rechazada): DLQ de webhooks y aviso al partner, no un bucle eterno. El campo `promisedShipBy` es aditivo (Capítulo 5): un receptor v1 lo ignora. El *contract test* exige `id`, `orderId` y HMAC; un payload sin `X-Event-Id` no sale del worker.
+
+Cabeceras mínimas: `X-Event-Id` (idempotencia en el receptor), `X-Signature` (HMAC del cuerpo crudo, no del JSON re-serializado), `X-Timestamp` si quieres rechazar *replays* viejos. El secreto HMAC vive en el gestor de secretos (Capítulo 8 y 12), no en el YAML del worker. Rotación: dos secretos válidos durante una ventana; el partner verifica contra ambos.
+
+El worker de webhooks es un consumidor más del hecho interno `OrderPaid` (outbox + inbox, Capítulo 5). El AsyncAPI no describe el log interno: describe el POST hacia fuera. Si el vendedor tarda 8 s, el timeout del worker es corto (p. ej. 3 s) y el reintento es asíncrono; checkout ya respondió 201 al comprador. Operación: métrica de entregas 2xx, tamaño de DLQ de hooks, y *replay* por `eventId` desde una herramienta de soporte. Sin esa herramienta, el partner llama por teléfono y alguien reenvía a mano el agregado entero.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant ordersApi as orders
+  participant webhookWorker as worker webhooks
+  participant vendorHook as vendor hook
+  ordersApi->>webhookWorker: order.paid eventId
+  webhookWorker->>vendorHook: POST firmado X-Event-Id
+  alt 2xx
+    vendorHook-->>webhookWorker: ack
+  else 503 o timeout
+    vendorHook-->>webhookWorker: reintento mismo eventId
+  else 4xx persistente
+    vendorHook-->>webhookWorker: DLQ y aviso al partner
+  end
+```
+
+## 7. Anti-corruption layer hacia el inventario legacy
+
+El [Capítulo 1](capitulo_01.md) sitúa un **inventario legacy** fuera de la tienda: sistema maestro de stock, a menudo un ERP con identificadores, unidades y estados que no coinciden con el dominio del marketplace (“SKU comercial” frente a “material SAP”, “disponible a la venta” frente a “en almacén pero reservado”).
+
+Una **anti-corruption layer (ACL)** es un adaptador que **traduce** modelos y no deja filtrar el lenguaje legacy hacia catálogo, checkout o la SPA. Es el patrón de DDD (Evans) aplicado a integración: el dominio permanece limpio; el legado permanece inevitable.
+
+```mermaid
+flowchart LR
+  checkout[Checkout]
+  catalogo[Catalogo]
+  acl[ACL inventario]
+  erp[Inventario legacy]
+  checkout --> acl
+  catalogo --> acl
+  acl --> erp
+```
+
+### Qué traduce la ACL
+
+| Concepto marketplace | Concepto legacy típico | Responsabilidad de la ACL |
+|----------------------|------------------------|---------------------------|
+| `sku` / `offerId` | Código material + centro | Tabla de correspondencia |
+| `availableForSale` | Varios estados de almacén | Regla de proyección |
+| Reserva al crear pedido | Documento de reserva ERP | Mapeo de comando + timeout |
+| Error de negocio | Código RFC / *fault* SOAP | `code` estable en la API |
+
+Sin ACL, cada equipo copia un cliente SOAP, interpreta mal un estado y el checkout vende lo que el almacén no puede servir. Con ACL, hay **una** traducción, *timeouts* y un *circuit breaker* hacia el ERP (patrón del [Capítulo 1](capitulo_01.md) y resiliencia del [Capítulo 5](capitulo_05.md)).
+
+La ACL puede hablar REST hacia dentro y SOAP, ficheros o tablas hacia fuera. Lo que no debe hacer es **persistir reglas de precio** ni convertirse en el segundo catálogo. Si el ERP es lento, la táctica es caché de lectura y reserva asíncrona con compensación, no “llamar al ERP desde la SPA”.
+
+```typescript
+interface InventoryPort {
+  available(sku: string, qty: number): Promise<Availability>;
+  reserve(orderId: string, lines: Line[]): Promise<Reservation>;
+}
+
+class LegacyInventoryAcl implements InventoryPort {
+  constructor(private sap: SapMaterialsClient) {}
+
+  async available(sku: string, qty: number): Promise<Availability> {
+    const material = await this.sap.readMaterial(toSapId(sku));
+    return toAvailability(material, qty);
+  }
+}
+```
+
+El [Capítulo 14](capitulo_14.md) retomará modernizar ese legado; aquí el objetivo es **no contagiar** el modelo nuevo.
+
+## 8. Ecosistema de partners: pasarela y vendedores
+
+Un marketplace B2C es un **ecosistema**: compradores, operadores, vendedores, pasarela de pago, a veces logística y antifraude. Cada partner es un *stakeholder* con contrato, SLA y amenaza (abuso de API, datos personales, PCI). La vista de contexto C4 del [Capítulo 1](capitulo_01.md) deja de ser un dibujo cuando esos bordes tienen versión, cuotas y *runbooks*.
+
+![Figura 5.1 — Consumidores (SPA, movil, partners) llegan al API Gateway; el dominio (catalogo, checkout, pedidos) se integra con inventario via ACL, pasarela de pago y vendedores.](imagenes/fig05_mapa_apis.svg)
+
+### Pasarela de pago
+
+Nunca guardes números de tarjeta en tu API. El flujo habitual es: el BFF obtiene un *intent* o *token* de la pasarela; el checkout confirma con el identificador; los **webhooks** de la pasarela (`payment.succeeded`, `payment.failed`) son la fuente de verdad asíncrona. El contrato interno (`PaymentGateway` de la sección 1) oculta si el proveedor es uno u otro.
+
+Requisitos de integración típicos: idempotencia, firma de webhooks, *timeouts* cortos en la petición síncrona, y un estado de pedido que tolere “autorizado en pasarela / aún no confirmado en pedidos”. Eso es consistencia eventual entre bounded contexts, no un bug.
+
+### API de vendedores
+
+Los vendedores publican ofertas, actualizan stock propio y reciben pedidos. Productizan esa API:
+
+- Identidad: API keys o OAuth2 con *scopes* (`offers.write`, `orders.read`).
+- Volumen: *rate limiting* de ingesta y ventanas de *batch*.
+- Eventos de salida: webhooks `order.paid`, `order.cancelled`.
+- Sandbox: misma semántica, otros datos.
+
+Un error frecuente es dejar que cada vendedor grande tenga un **adaptador punto a punto** distinto (“el conector de la cadena X”). Estandariza el contrato público y, si un *enterprise* no puede cumplirlo, aísla la excepción en **su** ACL, no en el núcleo de pedidos.
+
+### Mapa de APIs (artefacto vivo)
+
+| API | Audiencia | Estilo | Versionado | Integración destacada |
+|-----|-----------|--------|------------|------------------------|
+| Catalog Public | SPA, BFF | REST | `/v1` aditivo | Caché, 429 |
+| BFF Web | SPA | REST o GraphQL | acoplado al front | Agregación |
+| Checkout | BFF, interno | REST + gRPC | interno | Pasarela, ACL stock |
+| Orders | Interno + webhooks | REST + eventos | `/v1` | Vendedores |
+| Vendor API | Partners | REST | `/v1` estricto | Ingesta ofertas |
+| Payments adapter | Interno | REST/SDK | puerto de dominio | Webhooks pasarela |
+
+Este mapa es el entregable del laboratorio: no es un inventario de microservicios ([Capítulo 4](capitulo_04.md)), es un inventario de **contratos**.
 
 ## Resumen del capítulo
 
-1. **Cloud-native** es elasticidad, automatización, salud y observabilidad; no un catálogo de logos CNCF.
-2. Los **doce factores** disciplinan *config*, procesos *stateless*, *build/release/run* y desechabilidad; aplican al marketplace sin exigir un clúster.
-3. Los **contenedores** densifican y aceleran el arranque; las **VMs** siguen aislando nodos y sistemas legacy.
-4. La **imagen** es el artefacto; el **registry** y el *digest* permiten promover lo mismo que se probó.
-5. **Orquestar** automatiza colocación, salud y *releases*; no es obligatorio para un PaaS o un monolito pequeño.
-6. En Kubernetes, razona con **Pod**, **Deployment**, **Service** e **Ingress**; no confundas Service con microservicio.
-7. Las **probes** separan “no mandes tráfico” (*readiness*) de “reinicia” (*liveness*); no mates pods porque el ERP tiembla.
-8. El **service mesh** es opcional: mTLS y *traffic splitting* a escala, no un requisito del primer Deployment.
-9. La **vista de despliegue** mapea contenedores C4 a réplicas, backing services y zonas; el mapa de APIs ([Capítulo 5](capitulo_05.md)) es otra vista.
-10. Cada Deployment tiene coste de gobierno; el [Capítulo 7](capitulo_07.md) ofrece runtimes por invocación para cargas que no merecen proceso siempre vivo.
+1. Una API es un **contrato** con consumidores, semántica de fallo y pruebas; no un listado de URLs.
+2. **REST**, **GraphQL** y **gRPC** conviven: públicos y caché frente a agregación de BFF frente a RPC interno.
+3. POST de pedido y pago exigen **idempotencia**; los errores de negocio son parte del contrato. Cursor para feeds vivos; offset solo donde el salto de página importa. 409 de stock o de clave no es un 500.
+4. Versionar es política de **compatibilidad** y deprecación, no solo `/v2`.
+5. El **API Gateway** aplica TLS, identidad, cuotas y enrutado; el **BFF** adapta a un canal.
+6. **Punto a punto** encaja en pocos enlaces síncronos; el **hub** de eventos desacopla muchos consumidores.
+7. Los **webhooks** hablan con sistemas ajenos; no sustituyen el bus interno del [Capítulo 5](capitulo_05.md). Un extracto **AsyncAPI** congela canal, firma, `eventId` y payload de `order.paid`.
+8. La **ACL** traduce el inventario legacy y evita que SAP/ERP dicte el lenguaje del marketplace.
+9. Pasarela y vendedores son **productos de integración**: *scopes*, firmas, sandbox y SLAs.
+10. El mapa de APIs conecta vistas C4 ([Capítulo 1](capitulo_01.md)) con operación y seguridad ([Capítulo 12](capitulo_12.md)).
 
 ## Preguntas de repaso
 
-1. Da un ejemplo de sistema con Kubernetes que **no** sea cloud-native, y uno sin Kubernetes que sí lo sea.
-2. ¿Qué rompe el factor *build, release, run* si reconstruyes la imagen entre *staging* y producción?
-3. ¿Por qué `catalog-api:latest` es una mala referencia en un Deployment de producción?
-4. Compara contenedor y VM en aislamiento y densidad; ¿dónde dejarías el ERP de inventario?
-5. ¿Qué problema de calidad cubre un *Service* que no cubre “conocer la IP del pod”?
-6. Explica la diferencia entre *readiness* y *liveness* con el checkout y PostgreSQL.
-7. ¿Por qué un *liveness* que llama al inventario legacy puede empeorar un incidente?
-8. Nombra dos señales de que un service mesh es prematuro en el marketplace.
-9. Mapea SPA, API, worker y PostgreSQL a la vista de despliegue: ¿cuáles suelen vivir fuera del clúster y por qué?
-10. ¿Qué trade-off documentarías en una mini-ADR al pasar de una VM única a tres Deployments?
+1. ¿Qué cinco preguntas debería responder un contrato de API antes de publicar el primer *endpoint*?
+2. ¿Por qué un GET `/createOrder` es un olor de diseño en REST? Propón el recurso equivalente.
+3. Compara REST y GraphQL para la home de la SPA: ¿qué ganas y qué pierdes en caché y autorización?
+4. ¿Cuándo expondrías gRPC a un vendedor externo y cuándo no?
+5. Pon un ejemplo de cambio **compatible** y uno **incompatible** sobre `GET /v1/products/{id}`.
+6. ¿Qué responsabilidades pondrías en el API Gateway y cuáles dejarías fuera a propósito?
+7. ¿En qué se diferencia un BFF web de “una API más” del catálogo?
+8. Un partner reintenta `POST /v1/orders` tres veces. ¿Qué debe garantizar el contrato?
+9. Explica con un ejemplo del inventario legacy qué traduce una ACL y qué no debe absorber.
+10. ¿Por qué el webhook `payment.succeeded` no debería actualizar la SPA en la misma petición HTTP del checkout?
+11. ¿Cuándo usarías cursor y cuándo offset en `GET /v1/orders` del comprador frente al backoffice de soporte?
+12. Stock agotado al reservar y pasarela en 503: ¿qué HTTP y qué `code` devuelves, y cuál de los dos reintenta la SPA?
 
-## Laboratorio práctico: vista de despliegue del marketplace en contenedores
+## Laboratorio práctico: mapa de APIs e integración del marketplace B2C
 
-**Objetivo**: pasar de la vista C4 de contenedores ([Capítulo 1](capitulo_01.md)) a una vista de despliegue con imágenes, réplicas, probes y backing services. No hace falta un clúster real.
+**Objetivo**: describir los contratos del marketplace (el de este cuaderno o uno equivalente) y decidir topología de integración, incluyendo la ACL hacia inventario y al menos un partner.
 
 ### Pasos
 
-1. **Partir del C4 nivel 2**  
-   Lista SPA, BFF/API, worker, base de datos, cola, ACL de inventario y pasarela (externa). Marca qué es proceso propio y qué es *backing service*.
+1. **Inventario de consumidores**  
+   Lista SPA, app móvil, equipo interno, pasarela y al menos un vendedor. Para cada uno, anota canal (síncrono HTTP vs webhook vs evento).
 
-2. **Elegir unidad de despliegue**  
-   Para cada proceso propio: un Deployment (o justificar un *Job*). Indica réplicas mínimas en horario normal y en pico de catálogo. Escribe la referencia de imagen por *digest* (ficticio pero explícito).
+2. **Mapa de APIs**  
+   Completa una tabla como la de la sección 8 (nombre, audiencia, estilo, versión, autenticación aproximada). Marca cuáles son públicas.
 
-3. **Red y salud**  
-   Dibuja Ingress → Services → pods. Define *readiness* y *liveness* **distintos** para el API de checkout. Justifica qué dependencia entra en *readiness*.
+3. **Gateway y BFF**  
+   Decide si hay un gateway único y cuántos BFF. Escribe tres reglas de *rate limiting* (catálogo público, checkout, ingesta de partner).
 
-4. **Doce factores (tres de ellos)**  
-   Documenta config por entorno, apagado elegante (`SIGTERM` en checkout) y logs a stdout. Señala un secreto que no debe vivir en la imagen (clave HMAC o pasarela).
+4. **ACL de inventario**  
+   Dibuja checkout/catálogo → ACL → legacy. Nombra tres campos que se traducen y uno que **no** debe filtrarse al dominio.
 
-5. **Mesh: sí o no**  
-   Redacta un párrafo de decisión: con tres Deployments y una ACL, ¿mesh o no? Relaciónalo con mTLS y con reintentos idempotentes ([Capítulo 5](capitulo_05.md)).
+5. **Mini-ADR de integración**  
+   Elige un flujo (pago o “pedido pagado al vendedor”): punto a punto, hub o webhook. Usa los cinco campos del [Capítulo 1](capitulo_01.md). Incluye una alternativa descartada.
 
-6. **HPA y PDB (opcional, recomendado si partiste el *run*)**  
-   Para catálogo y checkout: métrica de HPA (CPU, RPS o profundidad de cola) y un *PodDisruptionBudget* que no deje el checkout en cero pods durante un *drain*. Si dejaste **un** Deployment, explica por qué el HPA homogéneo te vale (o no).
+6. **Contract test**  
+   Elige **un** contrato (Orders API, `OrderPaid` o el webhook del paso 5). Escribe 4–6 aserciones que el CI debería fallar si el productor o el consumidor se desvían: campo obligatorio, tipo, código de error de negocio, idempotencia. No hace falta una herramienta concreta (Pact, Schemathesis, JSON Schema): basta el esquema y las aserciones.
+
+7. **Paginación, errores y AsyncAPI**  
+   Declara cursor u offset en un listado público y el techo de `limit`. Copia o adapta la tabla de códigos del checkout (al menos 400, 409 de negocio, 429, 503). Si el flujo del paso 5 es el webhook al vendedor, entrega el extracto AsyncAPI de `order.paid` (canal, firma, payload, campo opcional v1.1).
 
 ### Criterios de autoevaluación
 
-- [ ] Ningún proceso de checkout guarda el carrito solo en memoria del pod.
-- [ ] Producción referencia *digest*, no `:latest`.
-- [ ] *Liveness* no depende del ERP legacy.
-- [ ] PostgreSQL y la pasarela están dibujados como backing services, no como “un contenedor más” sin matices.
-- [ ] La decisión de mesh nombra un coste (operación o latencia) además de un beneficio.
-- [ ] (Opcional) HPA/PDB distinguen catálogo de checkout, o justificas un solo Deployment.
+- [ ] Ningún contrato público comparte el modelo interno del ERP.
+- [ ] Hay al menos una clave de idempotencia en un POST de efecto de negocio.
+- [ ] El gateway no calcula precios ni stock.
+- [ ] Los webhooks de partner tienen identificador de evento y estrategia ante duplicados.
+- [ ] La mini-ADR nombra un trade-off (latencia percibida vs acoplamiento, o similar).
+- [ ] El contract test nombra productor, consumidor y al menos un fallo incompatible.
+- [ ] El listado público declara cursor u offset y un `limit` máximo.
+- [ ] Stock agotado no sale como 500; la pasarela caída no sale como 409 de negocio.
+- [ ] El webhook `order.paid` tiene AsyncAPI o equivalente: `eventId`, firma y payload mínimo.
+- [ ] El gateway no calcula precios; un GraphQL público, si existe, declara profundidad máxima.
 
-Entrega sugerida: `imagenes/lab06-despliegue.md` con Mermaid (puedes extender la figura 6.1) y una mini-ADR de “un Deployment frente a tres”.
+Entrega sugerida: `imagenes/lab06-mapa-apis.md` con la tabla, un diagrama Mermaid (puedes partir de la figura 5.1) y la mini-ADR.
 
-### Ejemplo trabajado (referencia)
+### Ejemplo A — Marketplace B2C (referencia)
 
-**Procesos**: `bff-web` (2 réplicas), `catalog-api` (3, HPA hasta 10 en campaña), `checkout-api` (4, PDB mínimo 2), `shipping-worker` (2, escala por cola), `inventory-acl` (2). **Imagen**: `registry.internal/checkout-api@sha256:c0ffee`.
+**Consumidores**: comprador (SPA), vendedor (API + webhook), pasarela (SDK + webhook), ERP de stock (SOAP detrás de ACL).
 
-**Fuera del clúster**: CDN de la SPA, PostgreSQL gestionado multi-AZ, cola gestionada, pasarela de pago (SaaS).
+**Contratos**: `Catalog Public` REST `/v1`; `BFF Web` GraphQL; `Checkout` REST síncrono a pasarela; `Vendor API` REST `/v1`; eventos internos `order.paid` hacia notificaciones ([Capítulo 5](capitulo_05.md)).
 
-**Probes de checkout**: *liveness* = proceso HTTP local; *readiness* = ping a PostgreSQL. El ACL **no** entra en *liveness*; si el ERP cae, *readiness* del ACL se pone falso y el checkout usa degradación (no vender sin stock, no reiniciar en bucle).
+**Rate limiting**: 120 GET/min por IP en catálogo; 10 POST/s por usuario en checkout; 5 000 PUT/h por API key en ofertas.
 
-**Doce factores**: `PAYMENT_WEBHOOK_SECRET` desde el gestor de secretos; checkout termina *in-flight* en 15 s tras `SIGTERM`; JSON a stdout con `traceId` del gateway.
+**ACL**: `offerId` mapea a material SAP; `availableForSale` proyectado desde tres estados de almacén; no se expone el centro logístico interno en la SPA.
 
-**Mini-ADR (mesh)**: *Contexto*: cinco Deployments, requisito de cifrado este-oeste aún no impuesto por cumplimiento. *Decisión*: **no** mesh; mTLS del Ingress al borde y red privada. *Alternativa*: Linkerd. *Consecuencias*: menos L7 uniforme; reintentos quedan en clientes idempotentes. *Estado*: aceptada hasta que el [Capítulo 9](capitulo_09.md) exija identidad de servicio uniforme.
+**Mini-ADR**: *Contexto*: el vendedor necesita saber el pedido pagado en menos de un minuto. *Decisión*: webhook `order.paid` firmado, reintentos 3 veces, idempotencia por `eventId`. *Alternativa descartada*: el vendedor hace *polling* cada 5 s (tumba Orders API). *Consecuencias*: eventual consistency; hay que operar DLQ de webhooks. *Estado*: aceptada.
+
+**Contract test (extracto):** productor = Orders; consumidor = worker de webhooks al vendedor. Falla el build si `eventId` o `orderId` faltan, si `amount.currency` no es ISO-4217, o si un segundo POST con la misma `Idempotency-Key` no es 200 con el mismo cuerpo.
+
+**Paginación y errores (extracto):** `GET /v1/orders` del comprador usa cursor y `limit` máximo 50. Soporte puede usar offset en un rango de fechas acotado. `POST /v1/orders` con stock 0 → 409 `stock.insufficient`. Pasarela en breaker → 503 `payment.unavailable`. Misma clave y otro cuerpo → 409 `idempotency.conflict`.
+
+**AsyncAPI:** el YAML de la sección 6; v1.1 añade `promisedShipBy` opcional. El vendedor v1 ignora el campo.
+
+### Ejemplo B — Telemedicina (citas, BFF móvil, ACL hacia HIS)
+
+El dominio: una red de clínicas ofrece **teleconsulta**. Actores: paciente (app), médico, pasarela de copago, **HIS** hospitalario (historia clínica, maestro de agendas). Los artefactos son los mismos: consumidores, mapa, gateway/BFF, ACL, ADR, *contract test*.
+
+**Consumidores:** app del paciente, portal del médico, HIS (sistema), pasarela (webhook de copago), laboratorio externo (resultados).
+
+**Mapa (extracto):**
+
+| API | Audiencia | Estilo | Versión | Integración |
+|-----|-----------|--------|---------|-------------|
+| Appointments | BFF, interno | REST | `/v1` | Huecos, reserva, cancelación |
+| BFF móvil | App paciente | REST recortado | acoplado a la app | Agrega cita + copago + sala |
+| HIS ACL | Interno | REST hacia dentro | interno | Traduce `slotId` HIS ↔ hueco propio |
+| Copago | App + webhook | REST + webhook | `/v1` | Pasarela; no PAN |
+| Clinical notes | Portal médico | REST | interno | No sale por el BFF del paciente |
+
+**BFF móvil:** la app no llama al HIS ni arma tres round-trips. El BFF pide huecos al API de citas, estado de copago y URL de sala. Payload corto, *push* de “el médico entra”. GraphQL, si se usa, vive **en el BFF**, con profundidad máxima 4 y coste por query.
+
+**ACL hacia HIS:** `availableSlots` se proyecta desde la agenda HIS; `reserve` traduce a un bloqueo HIS con timeout y breaker. El BFF **no** ve el identificador interno de episodio ni el código de prestación crudo. Un 409 `slot.taken` es conflicto de negocio; un HIS caído es 503 `his.unavailable`.
+
+**Rate limiting:** 60 GET/min por paciente en huecos; 5 POST/min de reserva; 1 000 callbacks/h de la pasarela.
+
+**Mini-ADR:** *Contexto:* el paciente reserva desde el móvil; el HIS es maestro de agenda y a menudo lento. *Decisión:* BFF móvil + ACL; reserva síncrona con timeout 2 s; 503 si el HIS no responde (no confirmar cita a ciegas). *Alternativa descartada:* la app llama al HIS con el modelo HL7. *Consecuencias:* una traducción; degradación visible. *Estado:* aceptada.
+
+**Contract test:** productor = Appointments; consumidor = BFF móvil. Falla si `slotId` falta, si un hueco ocupado no es 409 `slot.taken`, o si el BFF recibe un campo `hisEpisodeId`.
+
+### Ejemplo C — Anti-ejemplo: gateway que calcula precios y GraphQL público sin profundidad
+
+**Qué no entregar:** un API Gateway con reglas “si campaña 11.11 entonces −15 %” y “envío gratis si el carrito supera 40 EUR”; un único `/graphql` público donde la SPA, el partner y el backoffice lanzan queries anidadas `orders { lines { listing { seller { offers { … } } } } }` sin `maxDepth` ni coste; errores siempre 500 con `message: "error"`; listados sin `limit`; webhook al vendedor = POST del agregado `Order` entero.
+
+**Por qué falla:** el precio vive en el borde: cada campaña redespliega el perímetro y el BFF miente distinto que checkout. El GraphQL público sin profundidad es un *denial of wallet* y un bypass de autorización por campo. Un 500 en stock agotado dispara reintentos. El partner parsea el modelo interno. El HIS, si aparece, se filtra a la app.
+
+**Cómo corregirlo:**
+
+1. Precios y stock en dominio (catálogo, checkout); el gateway autentica, enruta y limita.
+2. GraphQL, si existe, en el BFF, con profundidad máxima, coste y autorización por campo. Partners: REST `/v1` versionado.
+3. Tabla de códigos: 409 de negocio, 503 de dependiente, 429 de cuota.
+4. Cursor + `limit` en listados públicos.
+5. Webhook `order.paid` mínimo + AsyncAPI; ACL delante del HIS o del ERP.
+6. Mini-ADR que descarte “el gateway orquesta el checkout”.
+
+Si el entregable es “un GraphQL para todos y el gateway pone las promos”, el laboratorio no está hecho.
 
 ## Glosario
 
 | Término | Definición breve |
 |---------|------------------|
-| **Backing service** | Recurso adjunto (BD, cola, cache, SaaS) consumido por URL/config. |
-| **Cloud-native** | Prácticas de elasticidad, automatización y resiliencia sobre infraestructura fungible. |
-| **Contenedor** | Proceso aislado empaquetado con su filesystem, sobre kernel compartido. |
-| **Deployment** | Recurso que declara réplicas deseadas de un *pod template* y la estrategia de *release*. |
-| **Digest** | Hash de la imagen (`sha256:…`); identifica el artefacto sin ambigüedad. |
-| **Doce factores** | Disciplina SaaS (Wiggins) sobre código, config, procesos, logs y admin. |
-| **HPA** | Autoscaler horizontal de pods según métricas. |
-| **Imagen** | Artefacto inmutable de capas usado para crear contenedores. |
-| **Ingress** | Reglas de entrada HTTP/TLS hacia Services. |
-| **Inmutabilidad** | No se parchea el proceso en ejecución; se sustituye por otra imagen. |
-| **Liveness probe** | Comprobación de que el proceso debe reiniciarse. |
-| **Namespace** | Partición lógica de recursos en un clúster. |
-| **Orquestación** | Automatización de colocación, salud, escalado y red de contenedores. |
-| **Pod** | Unidad de planificación: contenedores colocalizados con red compartida. |
-| **Readiness probe** | Comprobación de que el pod puede recibir tráfico. |
-| **Registry** | Repositorio de imágenes y metadatos (etiquetas, *digests*, *scans*). |
-| **Rolling update** | Sustitución gradual de pods viejos por nuevos. |
-| **Service (K8s)** | Abstracción de red con DNS y conjunto de endpoints *ready*. |
-| **Service mesh** | Plano de datos para mTLS, tráfico y telemetría entre servicios. |
-| **Vista de despliegue** | Proyección de dónde corre cada pieza (nodos, zonas, pods, datos). |
+| **ACL (anti-corruption layer)** | Adaptador que traduce un modelo legado o externo para no contaminar el dominio. |
+| **API Gateway** | Componente de borde que aplica TLS, identidad, enrutado y cuotas. |
+| **AsyncAPI** | Especificación descriptiva de APIs orientadas a mensajes (canales, payloads, operaciones). |
+| **Cursor (paginación)** | Marca opaca que el cliente reenvía para pedir la página siguiente sin offset numérico. |
+| **BFF** | Backend for Frontend: API ajustada a un canal (web, móvil, partner). |
+| **Contrato de API** | Acuerdo sobre operaciones, datos, errores y semántica temporal entre consumidor y proveedor. |
+| **Contract test** | Prueba que verifica que proveedor y consumidor respetan el mismo esquema. |
+| **Compatibilidad hacia atrás** | Capacidad de evolucionar el contrato sin romper clientes existentes. |
+| **Deprecación** | Periodo anunciado en el que una versión o campo sigue vivo pero no se recomienda. |
+| **gRPC** | RPC binario sobre HTTP/2 con Protocol Buffers. |
+| **GraphQL** | Lenguaje de consulta sobre un esquema de tipos, típico en agregación de BFF. |
+| **Hub de integración** | Topología donde productores y consumidores se desacoplan vía broker o bus. |
+| **Idempotencia** | Repetir la misma operación no cambia el resultado de negocio. |
+| **Offset (paginación)** | Salto numérico (`page`/`offset`) para listados; frágil si el conjunto cambia entre páginas. |
+| **OpenAPI** | Especificación descriptiva de APIs HTTP (rutas, esquemas, respuestas). |
+| **409 de negocio** | Conflicto de estado o de idempotencia; el cliente no reintenta igual que ante un 503. |
+| **Punto a punto** | Integración directa entre dos sistemas, habitualmente HTTP síncrono. |
+| **Rate limiting** | Límite de ritmo de peticiones por clave (usuario, IP, API key). |
+| **REST** | Estilo de API basado en recursos, verbos HTTP y semántica de caché. |
+| **Scope** | Permiso acotado en un *token* o API key (`orders.read`). |
+| **Webhook** | Callback HTTP hacia un consumidor externo cuando ocurre un evento. |
+| **Versionado por URL** | Política que expone `/v1`, `/v2` como contratos mayores distintos. |
+| **Pasarela de pago** | Partner que tokeniza y cobra; el marketplace no almacena tarjetas. |
+| **Idempotency-Key** | Cabecera que identifica una mutación para *replay* seguro. |
 
 ## Lecturas recomendadas
 
-- Adam Wiggins — [The Twelve-Factor App](https://12factor.net/) (disciplina de config, procesos y *release*).
-- Brendan Burns, Joe Beda, Kelsey Hightower, Lachlan Evenson — *Kubernetes: Up and Running* (primitivas y modelo mental).
-- CNCF — [Cloud Native Definition](https://github.com/cncf/toc/blob/main/DEFINITION.md) y paisaje de proyectos (contexto, no checklist).
-- Mark Richards, Neal Ford — *Fundamentals of Software Architecture* (estilos de despliegue y trade-offs).
-- Sam Newman — *Monolith to Microservices* (cuándo partir el *run* y el coste operativo).
-- Kubernetes Authors — [Kubernetes Documentation](https://kubernetes.io/docs/concepts/) (Pods, Services, Probes, Deployments).
+- James Higginbotham — *Principles of Web API Design* (contratos, recursos y evolución).
+- Gregor Hohpe, Bobby Woolf — *Enterprise Integration Patterns* (punto a punto, hub, mensajería).
+- Eric Evans — *Domain-Driven Design* (anti-corruption layer y lenguajes acotados).
+- OpenAPI Initiative — [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (contratos HTTP).
+- GraphQL Foundation — [GraphQL](https://graphql.org/learn/) (esquema, consultas y costes).
+- gRPC Authors — [gRPC Documentation](https://grpc.io/docs/) (contratos `.proto` y compatibilidad).
 
-**Anterior:** [Capítulo 5](capitulo_05.md) — APIs, integración y ecosistemas
+**Anterior:** [Capítulo 5](capitulo_05.md) — Arquitecturas orientadas a eventos y sistemas distribuidos
 
-**Siguiente:** [Capítulo 7](capitulo_07.md) — Serverless, edge y plataformas para desarrolladores
+**Siguiente:** [Capítulo 7](capitulo_07.md) — Arquitectura de datos, persistencia y consistencia

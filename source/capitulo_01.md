@@ -14,6 +14,7 @@ Al terminar este capítulo deberías poder:
 - Identificar **atributos de calidad** relevantes y formular **escenarios** que orienten decisiones.
 - Aplicar principios de diseño (SOLID, DRY, KISS, YAGNI, separación de intereses) para evaluar o esbozar estructuras.
 - Describir el sistema con **vistas** sencillas (introducción a C4: contexto y contenedores).
+- Bajar a **C4 nivel 3** en un solo módulo y reescribir **anti-escenarios** de calidad (vagos, sin medida o que mezclan atributos).
 - Distinguir requisitos funcionales, no funcionales y **restricciones**; redactar una mini decisión arquitectónica.
 - Ubicar estilos y patrones en un mapa general sin confundir conceptos (profundización en capítulos posteriores).
 
@@ -74,7 +75,7 @@ No hace falta documentar todo a la vez. Para un cuaderno o un proyecto pequeño,
 
 ### Introducción al modelo C4
 
-**C4** (Context, Containers, Components, Code) propone cuatro niveles de zoom. En este capítulo usamos los dos primeros:
+**C4** (Context, Containers, Components, Code) propone cuatro niveles de zoom. En este capítulo usamos contexto y contenedores para el mapa del sistema, y componentes solo dentro de un módulo:
 
 **Nivel 1 — Contexto**: el sistema como caja negra y sus actores externos.
 
@@ -103,7 +104,54 @@ flowchart LR
   api --> cola --> worker
 ```
 
-Cada contenedor tiene una responsabilidad clara y puede evolucionar con cierta independencia. Los niveles 3 (componentes) y 4 (código) se reservan para diseño detallado dentro de cada contenedor.
+Cada contenedor tiene una responsabilidad clara y puede evolucionar con cierta independencia. El nivel 4 (código) se deja en el repositorio. El nivel 3 (componentes) se usa **dentro de un solo contenedor o módulo** cuando hace falta explicar un flujo interno, no para inventariar todas las clases.
+
+### C4 nivel 3 (componentes) de un módulo
+
+El **nivel 3** abre un contenedor y muestra las piezas de software que colaboran dentro: componentes con una responsabilidad, puertos hacia otros módulos y el almacén que ese módulo escribe. No es un diagrama de clases ni un mapa de paquetes. Tampoco documentas todo el código: eliges **un** módulo cuyo flujo interno importa para un escenario de calidad o para una decisión.
+
+En el marketplace B2C, el candidato natural es el módulo de **checkout** dentro de la API. El C4 de contenedores ya dijo “API HTTP” y “PostgreSQL”. El nivel 3 responde otra pregunta: cuando el comprador pulsa “Pagar”, ¿quién cotiza, quién lee el carrito y quién escribe el pedido?
+
+Tres componentes bastan para esa pregunta:
+
+| Componente | Responsabilidad | Qué no hace |
+|------------|-----------------|-------------|
+| **Cart** | Carga el carrito vivo, cantidades y `listingId` opacos | No calcula el total cobrable ni habla con la pasarela |
+| **Pricing** | Recalcula el total con precios congelables, comisiones y reglas vigentes | No persiste el pedido ni marca “pagado” |
+| **OrderWriter** | Confirma el agregado de pedido, guarda líneas con precio congelado y deja el intento de cobro al puerto de pagos | No envía correo ni abre SMTP |
+
+Checkout **no** importa el modelo interno de catálogo. Pide un listing comprable por un puerto (`CatalogReader`). El cobro sale por `PaymentPort`. El stock, si entra en el flujo, sale por `StockPort` hacia el adaptador de inventario. Esos puertos son el puente con el Capítulo 3: el dominio queda en el centro; SQL, HTTP y la pasarela son adaptadores.
+
+```mermaid
+flowchart TB
+  spa[SPA Web]
+  cartComp[Cart]
+  pricingComp[Pricing]
+  orderWriter[OrderWriter]
+  catalogPort[CatalogReader]
+  payPort[PaymentPort]
+  stockPort[StockPort]
+  ordersDb[(schema orders)]
+  spa -->|placeOrder| cartComp
+  cartComp --> pricingComp
+  pricingComp --> catalogPort
+  pricingComp --> orderWriter
+  orderWriter --> payPort
+  orderWriter --> stockPort
+  orderWriter --> ordersDb
+```
+
+Lee el diagrama así: la SPA no conoce `Pricing`. `Cart` no escribe `orders`. `OrderWriter` es el único que persiste el pedido. Si mañana extraes pagos a un servicio (Capítulo 4), cambias el adaptador de `PaymentPort`; no redibujas el C4 de contexto.
+
+**Qué no entra en un C4-3 de este cuaderno:**
+
+- Todas las clases, DTOs, validadores y helpers de la API.
+- Redis, el ORM o el framework HTTP como si fueran componentes de dominio (Redis es un contenedor o un detalle de despliegue; el Capítulo 7 trata la caché como proyección).
+- Un diagrama por cada módulo “porque C4 tiene cuatro niveles”. Catálogo, envíos y notificaciones pueden quedarse en el nivel 2 hasta que un escenario o un recorte lo exija.
+
+El criterio es el mismo de **just enough architecture**: el nivel 3 se dibuja cuando alguien necesita razonar sobre un cambio interno (quién recalcula el total, quién puede marcar pagado) y el nivel 2 ya no alcanza. Si el diagrama de componentes tiene veinte cajas y ninguna responsabilidad en una frase, has bajado al código sin ganar arquitectura.
+
+Un mini-ejercicio útil: toma el escenario “checkout p95 menor que 500 ms”. Pregunta qué componente está en el camino crítico. Si `Pricing` llama a catálogo en serie por cada línea y `OrderWriter` espera el correo, el C4-3 ya señala el acoplamiento. El Capítulo 10 partirá esos milisegundos; aquí basta con ver **quién** está en el camino.
 
 ### Qué documentar y qué dejar en el código
 
@@ -133,6 +181,35 @@ Un escenario hace concreto un atributo:
 | **Medida** | p95 < 300 ms; error rate < 0,1 % |
 
 Redactar tres escenarios por sistema crítico suele revelar más que una lista genérica de “debe ser escalable”.
+
+### Anti-ejemplos: escenarios que no orientan una decisión
+
+Un escenario mal escrito parece un requisito y no se puede comprobar. En revisión de arquitectura aparecen tres fallos recurrentes. Ninguno es “poco literario”: los tres impiden elegir caché, réplica, cola o módulo.
+
+**1. Escenario vago.** “El sistema debe ser rápido.” No hay fuente, ni estímulo, ni artefacto. Rápido para quién: ¿el comprador en la ficha, el vendedor al publicar, el worker de correos? Sin esas piezas, cada stakeholder imagina un número distinto y el equipo optimiza lo que duele esta semana.
+
+**2. Escenario sin medida.** “En rebajas, 5 000 usuarios concurrentes en catálogo; la búsqueda debe responder bien, sin degradar el checkout.” Hay fuente, estímulo y artefacto, pero la respuesta es un adjetivo. “Bien” no distingue p95 de 400 ms de p95 de 2 s. Tampoco dice qué error rate se acepta. Un escenario sin medida no puede fallar: siempre “casi se cumple”.
+
+**3. Escenario que mezcla tres atributos.** “El checkout debe ser rápido, seguro y fácil de mantener, con p95 menor que 500 ms, JWT en todas las rutas y módulos sin ciclos.” Hay una medida de rendimiento escondida entre seguridad y mantenibilidad. Si el p95 se cumple y un módulo importa `catalog.internal`, ¿el escenario pasó o falló? Mezclar atributos produce un ticket eterno: nadie sabe qué prueba ejecutar.
+
+La tabla contrasta cada anti-ejemplo con una reescritura usable. Las reescrituras no son las únicas válidas; son **comprobables**.
+
+| Anti-ejemplo | Por qué no sirve | Reescritura (un atributo, una medida) |
+|--------------|------------------|----------------------------------------|
+| “Debe ser rápido.” | Sin fuente, estímulo ni artefacto | Fuente: comprador anónimo. Estímulo: 5 000 concurrentes en búsqueda. Artefacto: API de catálogo. Respuesta: listados estables. Medida: p95 menor que 400 ms; error menor que 0,1 %. |
+| “La búsqueda debe responder bien.” | Hay contexto, no hay umbral | Misma fuente y estímulo; medida: p95 menor que 400 ms **y** el p95 de `POST /checkout` no sube más de 50 ms respecto a la hora valle. |
+| “Checkout rápido, seguro y mantenible.” | Tres atributos, un solo veredicto | Tres escenarios: (rendimiento) p95 de checkout menor que 500 ms; (seguridad) 100 % de rutas de cobro rechazan petición sin JWT válido; (mantenibilidad) un test de arquitectura falla si checkout importa tablas de catálogo. |
+
+Reglas prácticas al revisar un escenario:
+
+- **Un atributo por escenario.** Si aparecen dos medidas de familias distintas, parte el texto.
+- **La medida es un umbral o un criterio binario.** Percentil, tasa de error, “todas las rutas”, “cero JOIN cruzados”. “Mejorar la experiencia” no es medida.
+- **El artefacto es una pieza nombrable.** “El sistema” es demasiado grande; “API de catálogo” o “módulo checkout” sí se puede instrumentar.
+- **El escenario no prescribe la táctica.** “Usar Redis” es una decisión (Capítulo 2). El escenario dice qué debe seguir siendo cierto si Redis entra o no.
+
+El Capítulo 10 retomará el rendimiento con presupuestos de p95. El Capítulo 13 convertirá algunas de estas medidas en SLO. Aquí el trabajo es más modesto: si no puedes marcar el escenario como pasado o fallido en un ensayo, todavía no es un escenario.
+
+Un anti-ejemplo frecuente en el marketplace es “el catálogo debe aguantar el 11.11”. El 11.11 es un **horizonte**, no una medida. Reescribe: fuente comprador; estímulo pico histórico más un 20 %; artefacto listados y búsqueda; medida p95 y error rate; y una frase de no-regresión sobre checkout. Con eso ya puedes discutir si basta caché (ADR-012 del Capítulo 2) o hace falta otra táctica.
 
 ### Trade-offs frecuentes
 
@@ -225,7 +302,7 @@ Martin Fowler ha divulgado y conectado muchas de estas ideas con prácticas ági
 ### Errores frecuentes
 
 - **Sobre-abstracción**: capas y fábricas para un CRUD que no lo necesita.
-- **Microservicios por moda** sin dolor de acoplamiento organizacional o técnico real (ver Capítulo 3).
+- **Microservicios por moda** sin dolor de acoplamiento organizacional o técnico real (ver Capítulo 4).
 - **Ignorar atributos de calidad** hasta el primer incidente en producción.
 
 ## 5. Requisitos, restricciones y contexto
@@ -262,14 +339,22 @@ Un **estilo** es una familia de estructuras (topología, tipos de conectores, re
 
 | Estilo | Idea breve | Cuándo suele encajar | Riesgos / profundizar en |
 |--------|------------|----------------------|---------------------------|
-| **Monolito** | Una unidad desplegable | MVP, equipo pequeño, dominio aún explorándose | Acoplamiento interno si crece sin módulos — Cap. 3 |
-| **Capas / hexagonal** | Dominio en el centro, puertos y adaptadores | Claridad de responsabilidades, testabilidad | Capas “pasivas” que solo delegan — diseño |
-| **Monolito modular** | Un despliegue, límites estrictos entre módulos | Puente hacia equipos autónomos sin operar 50 servicios — Cap. 3 |
-| **Microservicios** | Servicios desplegables independientes | Escalado heterogéneo, equipos alineados a dominios | Complejidad operativa, consistencia distribuida — Cap. 3 |
-| **Orientado a eventos** | Publicación/suscripción, log de eventos | Desacoplamiento temporal, auditoría | Consumidores idempotentes, esquemas evolutivos — Cap. 4 |
-| **Serverless / FaaS** | Ejecución por invocación | Carga variable, tareas cortas | Cold start, límites de vendor — Cap. 7 |
+| **Monolito** | Una unidad desplegable | MVP, equipo pequeño, dominio aún explorándose | Acoplamiento interno si crece sin módulos — Cap. 4 |
+| **Capas / hexagonal** | Dominio en el centro, puertos y adaptadores | Claridad de responsabilidades, testabilidad | Capas “pasivas” que solo delegan — Cap. 3 (DDD y hexagonal) |
+| **Monolito modular** | Un despliegue, límites estrictos entre módulos | Puente hacia equipos autónomos sin operar 50 servicios — Cap. 4 |
+| **Microservicios** | Servicios desplegables independientes | Escalado heterogéneo, equipos alineados a dominios | Complejidad operativa, consistencia distribuida — Cap. 4 |
+| **Orientado a eventos** | Publicación/suscripción, log de eventos | Desacoplamiento temporal, auditoría | Consumidores idempotentes, esquemas evolutivos — Cap. 5 |
+| **Serverless / FaaS** | Ejecución por invocación | Carga variable, tareas cortas | Cold start, límites de vendor — Cap. 9 |
 
 Elegir estilo es un **trade-off organizacional y técnico**, no un premio de popularidad. Muchos productos maduros empiezan monolito modular y solo particionan donde el dolor lo justifica.
+
+Tres capítulos posteriores completan este panorama sin sustituirlo. El **Capítulo 3** trata el diseño de dominio: lenguaje ubicuo, contextos delimitados y arquitectura hexagonal. Ahí se decide **qué** es un módulo (catálogo frente a checkout) antes de discutir si ese módulo se despliega solo. El **Capítulo 7** trata los datos: dueño de escritura, caché frente a sistema de registro, frescura y restore. Un estilo “con Redis” no es una arquitectura de datos si nadie sabe quién escribe `listings`. El **Capítulo 10** trata rendimiento, capacidad y coste: el escenario de p95 del catálogo se convierte en presupuesto de milisegundos, réplicas y euros por pedido. Este capítulo solo pide que elijas el estilo con un escenario; esos tres capítulos dan el límite de dominio, el mapa de datos y la cuenta de capacidad.
+
+| Preocupación que el estilo no cierra | Dónde se profundiza |
+|--------------------------------------|---------------------|
+| Límites de dominio, puertos y lenguaje | Capítulo 3 — DDD y hexagonal |
+| Dueño de datos, caché, réplica, restore | Capítulo 7 — arquitectura de datos |
+| p95, saturación, coste por camino | Capítulo 10 — rendimiento y coste |
 
 ## 7. Patrones: vista previa
 
@@ -324,18 +409,20 @@ sequenceDiagram
   deactivate CB
 ```
 
-Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en semiabierto. Encaja con timeouts, reintentos con backoff y bulkheads. Detalle y combinación con eventos en el **Capítulo 4**.
+Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en semiabierto. Encaja con timeouts, reintentos con backoff y bulkheads. Detalle y combinación con eventos en el **Capítulo 5**.
 
 ## Resumen del capítulo
 
 1. La arquitectura define estructuras y decisiones difíciles de revertir; comunica entre negocio y tecnología.
 2. Arquitectura, diseño e implementación operan en horizontes y costes de cambio distintos.
-3. Las **vistas** (módulos, componentes, despliegue) y C4 contexto/contenedores dan un mapa compartido.
-4. Los **atributos de calidad** y los **escenarios** hacen medible lo que “calidad” significa aquí.
+3. Las **vistas** (módulos, componentes, despliegue) y C4 contexto/contenedores dan un mapa compartido; el **C4 nivel 3** abre un solo módulo (por ejemplo checkout: Cart, Pricing, OrderWriter) sin documentar todo el código.
+4. Los **atributos de calidad** y los **escenarios** hacen medible lo que “calidad” significa aquí; un escenario vago, sin medida o que mezcla tres atributos no orienta ninguna decisión.
 5. Todo diseño implica **trade-offs**; nombrarlos evita discusiones circulars.
 6. **SOLID**, DRY, KISS, YAGNI y separación de intereses guían revisiones de diseño con ejemplos concretos.
 7. Requisitos, no funcionales y **restricciones** delimitan el espacio de soluciones; las mini-ADRs capturan decisiones.
-8. Los **estilos** (monolito, eventos, etc.) se profundizan en capítulos 3–7; los **patrones** como Circuit Breaker complementan resiliencia distribuida.
+8. Los **estilos** (monolito, eventos, etc.) se profundizan en capítulos 4–9; los **patrones** como Circuit Breaker complementan resiliencia distribuida.
+9. El C4-3 se reserva a un flujo interno que el nivel 2 no explica; Redis, el ORM y el framework no son componentes de dominio.
+10. El panorama de estilos apunta al Capítulo 3 (límites y hexagonal), al Capítulo 7 (datos) y al Capítulo 10 (rendimiento y coste): el estilo solo no cierra esas decisiones.
 
 ## Preguntas de repaso
 
@@ -352,7 +439,7 @@ Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en
 
 ## Laboratorio práctico: modelar el marketplace B2C (o un sistema que conoces)
 
-**Objetivo**: aplicar vistas, atributos de calidad y una decisión documentada. **Por defecto usa el marketplace B2C** de este cuaderno: así el C4, las ADRs y los laboratorios de los capítulos 2–12 hablan del mismo sistema. Si tu curso o equipo trabaja otro producto, aplica la misma plantilla y anótalo en la mini-ADR.
+**Objetivo**: aplicar vistas, atributos de calidad y una decisión documentada. **Por defecto usa el marketplace B2C** de este cuaderno: así el C4, las ADRs y los laboratorios de los capítulos 2–15 hablan del mismo sistema. Si tu curso o equipo trabaja otro producto, aplica la misma plantilla y anótalo en la mini-ADR.
 
 ### Pasos
 
@@ -382,7 +469,7 @@ Parámetros típicos: umbral de fallos, tiempo en abierto, máximo de pruebas en
 
 Entrega sugerida: sección en este cuaderno, wiki del equipo o archivo `imagenes/lab01-c4.md` con diagramas Mermaid (como en este capítulo).
 
-### Ejemplo trabajado (referencia breve)
+### Ejemplo A — marketplace B2C
 
 **Contexto C4**: un marketplace B2C con compradores, vendedores externos y equipo de soporte.
 
@@ -407,6 +494,55 @@ flowchart LR
 
 Si elegiste el caso (A), deja este C4 como base de los laboratorios siguientes. Si elegiste (B), sustituye actores y contenedores por los de tu dominio y no mezcles vocabulario del marketplace en las ADRs posteriores.
 
+**C4 nivel 3 (opcional en este laboratorio, obligatorio si abres checkout):** Cart carga el carrito; Pricing recalcula el total; OrderWriter persiste el pedido. Catálogo y pagos se ven como puertos, no como tablas.
+
+### Ejemplo B — clínica de citas
+
+El dominio cambia; la plantilla no. Una clínica ambulatoria agenda citas, atiende pacientes y envía muestras a un **laboratorio externo**. Actores humanos: paciente, recepción, médico. Sistemas externos: laboratorio, aseguradora. El sistema bajo diseño es la **plataforma de la clínica**, no el HIS del laboratorio.
+
+**C4 nivel 1 — contexto.** La plataforma es una caja. El paciente pide cita. Recepción confirma o reprograma. El médico registra el encuentro. El laboratorio recibe órdenes y devuelve resultados. La aseguradora recibe facturas. Ninguna base de datos aparece como actor.
+
+```mermaid
+flowchart LR
+  paciente[Paciente]
+  recepcion[Recepcion]
+  clinica[Plataforma de citas]
+  medico[Medico]
+  laboratorio[Laboratorio externo]
+  aseguradora[Aseguradora]
+  paciente -->|pide cita| clinica
+  recepcion -->|agenda| clinica
+  medico -->|registra encuentro| clinica
+  clinica -->|envia orden| laboratorio
+  laboratorio -->|devuelve resultado| clinica
+  clinica -->|factura| aseguradora
+```
+
+**C4 nivel 2 — contenedores.** Portal de pacientes (web), aplicación de recepción y consulta, API de la clínica, PostgreSQL de agenda y padrón, worker de avisos, adaptador hacia el laboratorio. El laboratorio no es un contenedor tuyo: es un sistema externo, igual que la pasarela del marketplace.
+
+**C4 nivel 3 — un módulo.** Abre solo **agenda**. Componentes: `SlotCalendar` (huecos libres), `AppointmentBook` (confirma o cancela una cita), `ReminderWriter` (encola el aviso, no envía SMTP). Atención y facturación quedan fuera de este zoom. Un hueco no admite dos citas confirmadas: esa invariante vive en `AppointmentBook`, no en el portal.
+
+**Escenario (disponibilidad de agenda).** Fuente: recepción en hora punta de lunes. Estímulo: 80 confirmaciones por minuto y el laboratorio externo tarda 8 s en acusar una orden. Artefacto: API de agenda. Respuesta: confirmar o cancelar una cita no espera al laboratorio. Medida: p95 de `confirmAppointment` menor que 400 ms; la orden de laboratorio puede quedar “pendiente de envío” hasta 2 minutos, con reintento visible para recepción.
+
+**Mini-ADR.** *Contexto:* el lunes la agenda se bloqueaba cuando el laboratorio no respondía; las citas ya confirmadas no deben depender de ese ACK. *Decisión:* agenda confirma en local y publica la orden por el adaptador; el laboratorio es asíncrono respecto al calendario. *Alternativa descartada:* llamada síncrona al laboratorio dentro de `confirmAppointment` (el p95 de agenda queda rehén de un tercero). *Consecuencias:* recepción ve citas confirmadas con orden aún no acusada; hace falta una cola y un estado “orden pendiente”; se gana disponibilidad del calendario. *Estado:* aceptada.
+
+Los artefactos son los mismos que en el ejemplo A: contexto sin bases de datos, contenedores con una frase de responsabilidad, un escenario con medida, una mini-ADR con alternativa. Cambia el lenguaje (cita, hueco, orden de laboratorio); no cambia el método. El Capítulo 3 retomará esta clínica para el mapa de contextos; aquí no hace falta DDD completo.
+
+### Ejemplo C — anti-ejemplo: PostgreSQL y Redis como actores
+
+**Entrega recibida.** Un “diagrama de contexto” con cuatro cajas: Comprador, Marketplace, PostgreSQL y Redis. Las flechas dicen “lee”, “escribe” y “cachea”. El nivel 2 repite las mismas cajas y añade “Node” y “React”. Los escenarios son: “debe ser rápido”, “tiene que ser seguro y escalable” y “el checkout responde bien”. La mini-ADR dice: “usaremos Redis porque es buena práctica”. No hay alternativa descartada.
+
+**Por qué no pasa el laboratorio.**
+
+1. **El contexto miente el zoom.** PostgreSQL y Redis no son actores ni sistemas externos del negocio. Son contenedores (o stores) **dentro** del sistema. Ponerlos en el nivel 1 impide ver a la pasarela, al inventario legacy y al vendedor, que sí condicionan el diseño.
+2. **Los contenedores no tienen responsabilidad.** “Node” y “React” son tecnologías. Falta decir quién cobra, quién publica catálogo y quién envía el correo.
+3. **Los escenarios no se pueden fallar.** “Rápido” no tiene medida. “Seguro y escalable” mezcla atributos. “Responde bien” no nombra artefacto ni umbral. Con esa lista no se decide caché ni réplica.
+4. **La mini-ADR no es una decisión.** “Buena práctica” no es contexto. No hay fuerzas (pico 11.11, inventario lento), no hay alternativa (réplica de lectura, solo índice) y no hay deuda (staleness de 60 s).
+
+**Qué entregarías en su lugar.** El ejemplo A: contexto con comprador, vendedor, soporte y pasarela; contenedores SPA, API, PostgreSQL, worker; escenario de p95 de búsqueda; mini-ADR de Redis con TTL y checkout sin caché. Si abriste checkout, el C4-3 muestra Cart, Pricing y OrderWriter. Redis puede aparecer en contenedores o en despliegue, nunca como persona u organización en el nivel 1.
+
+Si tu diagrama de contexto necesita un cilindro para entenderse, todavía estás dibujando el interior. Sube el zoom, nombra actores de negocio y deja los stores para el nivel 2.
+
 ## Glosario
 
 | Término | Definición breve |
@@ -416,6 +552,8 @@ Si elegiste el caso (A), deja este C4 como base de los laboratorios siguientes. 
 | **Acoplamiento** | Grado en que un cambio en un módulo fuerza cambios en otros. |
 | **Cohesión** | Grado en que elementos de un módulo pertenecen juntos por un propósito común. |
 | **C4** | Notación de cuatro niveles (contexto, contenedores, componentes, código) para describir arquitectura. |
+| **C4 nivel 3** | Zoom de componentes dentro de un contenedor o módulo; no es un inventario de clases. |
+| **Anti-escenario** | Texto que parece un requisito de calidad y no se puede comprobar (vago, sin medida o con atributos mezclados). |
 | **Contenedor (C4)** | Aplicación o servicio desplegable (no solo un contenedor Docker). |
 | **Circuit Breaker** | Patrón que limita llamadas a dependencias fallidas para evitar cascadas. |
 | **DRY** | Principio de una sola fuente de verdad para conocimiento que cambia junto. |

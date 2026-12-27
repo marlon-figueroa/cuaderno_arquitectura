@@ -13,10 +13,16 @@ number-sections: true
 # PDF (LuaLaTeX vía generar_pdf.py)
 documentclass: article
 papersize: a4
-fontsize: 11pt
+fontsize: 10pt
 pdf-engine: lualatex
+# 1 cm a izquierda, derecha y arriba. Abajo se reserva el pie:
+# el número de página queda a ~1 cm del borde inferior.
 geometry:
-  - margin=2.5cm
+  - top=1.0cm
+  - left=1.0cm
+  - right=1.0cm
+  - bottom=1.6cm
+  - footskip=0.6cm
 colorlinks: true
 # include-in-header: lo añade generar_pdf.py (--include-in-header=latex/cuaderno_header.tex)
 
@@ -31,6 +37,10 @@ keywords:
   - ia-en-arquitectura
   - modernización
   - patrones-de-diseño
+  - ddd
+  - arquitectura-de-datos
+  - rendimiento
+  - finops
 
 description: >
   Documento técnico sobre principios de arquitectura de software, desde
@@ -41,5 +51,6 @@ license: CC-BY-4.0
 # Preferencias editoriales (HTML vía styles.css; PDF requiere plantilla LaTeX)
 editorial-settings:
   color: azul-tech
-  margin: 2.5cm
+  margin: 1.0cm
+  margin-bottom: 1.6cm
   font-family: Calibri

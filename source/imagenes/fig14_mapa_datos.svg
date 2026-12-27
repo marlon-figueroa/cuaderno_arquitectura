@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 640" role="img" aria-labelledby="title desc">
+  <title id="title">Mapa de datos del marketplace</title>
+  <desc id="desc">Duenos de escritura, almacenes de registro, proyecciones, maestro legado y unidades de restore</desc>
+  <defs>
+    <marker id="arrow14" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6d7e"/>
+    </marker>
+    <style>
+      .layerTitle { font-family: Calibri, Arial, sans-serif; font-size: 14px; fill: #555; }
+      .boxTitle { font-family: Calibri, Arial, sans-serif; font-size: 13px; font-weight: bold; fill: #2c3e50; }
+      .boxSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
+      .centerTitle { font-family: Calibri, Arial, sans-serif; font-size: 14px; font-weight: bold; fill: #ffffff; }
+      .centerSub { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #ecf0f1; }
+      .band { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #7f8c8d; }
+      .connector { fill: none; stroke: #5d6d7e; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+      .dash { fill: none; stroke: #16a085; stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round; }
+    </style>
+  </defs>
+
+  <text class="layerTitle" x="430" y="26" text-anchor="middle">
+    Un escritor por store; cache e indice son proyecciones
+  </text>
+
+  <text class="band" x="36" y="48">Duenos de escritura</text>
+  <rect x="36" y="56" width="148" height="64" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="110" y="82" text-anchor="middle">Catalogo</text>
+  <text class="boxSub" x="110" y="102" text-anchor="middle">escribe listings</text>
+
+  <rect x="200" y="56" width="148" height="64" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="274" y="82" text-anchor="middle">Checkout</text>
+  <text class="boxSub" x="274" y="102" text-anchor="middle">escribe orders</text>
+
+  <rect x="364" y="56" width="148" height="64" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="438" y="82" text-anchor="middle">Pagos</text>
+  <text class="boxSub" x="438" y="102" text-anchor="middle">payment_attempts</text>
+
+  <rect x="528" y="56" width="148" height="64" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="602" y="82" text-anchor="middle">Adaptador stock</text>
+  <text class="boxSub" x="602" y="102" text-anchor="middle">stock_snapshots</text>
+
+  <rect x="692" y="56" width="132" height="64" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="758" y="82" text-anchor="middle">Envios</text>
+  <text class="boxSub" x="758" y="102" text-anchor="middle">escribe shipments</text>
+
+  <text class="band" x="36" y="158">Almacenes de registro</text>
+  <rect x="36" y="166" width="148" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="110" y="194" text-anchor="middle">listings</text>
+  <text class="boxSub" x="110" y="214" text-anchor="middle">PostgreSQL catalogo</text>
+
+  <rect x="200" y="166" width="148" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="274" y="194" text-anchor="middle">orders</text>
+  <text class="boxSub" x="274" y="214" text-anchor="middle">PostgreSQL pedidos</text>
+
+  <rect x="364" y="166" width="148" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="438" y="194" text-anchor="middle">payment_attempts</text>
+  <text class="boxSub" x="438" y="214" text-anchor="middle">PostgreSQL pagos</text>
+
+  <rect x="528" y="166" width="148" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="602" y="194" text-anchor="middle">stock_snapshots</text>
+  <text class="boxSub" x="602" y="214" text-anchor="middle">cache local, no maestro</text>
+
+  <rect x="692" y="166" width="132" height="70" rx="8" fill="#e8f6f3" stroke="#16a085" stroke-width="2"/>
+  <text class="boxTitle" x="758" y="194" text-anchor="middle">shipments</text>
+  <text class="boxSub" x="758" y="214" text-anchor="middle">PostgreSQL envios</text>
+
+  <text class="band" x="36" y="274">Proyecciones y cache</text>
+  <rect x="36" y="282" width="240" height="72" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="156" y="310" text-anchor="middle">Redis listados</text>
+  <text class="boxSub" x="156" y="330" text-anchor="middle">TTL 60 s, ADR-012</text>
+
+  <rect x="310" y="282" width="240" height="72" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="430" y="310" text-anchor="middle">Indice de busqueda</text>
+  <text class="boxSub" x="430" y="330" text-anchor="middle">proyeccion, no registro</text>
+
+  <rect x="584" y="282" width="240" height="72" rx="8" fill="#ebf5fb" stroke="#2980b9" stroke-width="2"/>
+  <text class="boxTitle" x="704" y="310" text-anchor="middle">Replica de lectura</text>
+  <text class="boxSub" x="704" y="330" text-anchor="middle">lag acotado, no cobro</text>
+
+  <text class="band" x="36" y="392">Maestro externo y restore</text>
+  <rect x="36" y="400" width="240" height="80" rx="8" fill="#2c3e50" stroke="#1a252f" stroke-width="2"/>
+  <text class="centerTitle" x="156" y="432" text-anchor="middle">ERP inventario</text>
+  <text class="centerSub" x="156" y="454" text-anchor="middle">maestro de existencias</text>
+
+  <rect x="310" y="400" width="240" height="80" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="430" y="432" text-anchor="middle">Backup PostgreSQL</text>
+  <text class="boxSub" x="430" y="454" text-anchor="middle">PITR + ensayo de restore</text>
+
+  <rect x="584" y="400" width="240" height="80" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="704" y="432" text-anchor="middle">Unidad de restore</text>
+  <text class="boxSub" x="704" y="454" text-anchor="middle">orders + payment_attempts</text>
+
+  <text class="band" x="36" y="518">Que se restaura junto</text>
+  <rect x="36" y="526" width="788" height="88" rx="8" fill="#eaecee" stroke="#2c3e50" stroke-width="2"/>
+  <text class="boxTitle" x="430" y="556" text-anchor="middle">Pedidos y cobros en el mismo corte temporal</text>
+  <text class="boxSub" x="430" y="578" text-anchor="middle">Redis, indice y stock_snapshots se reconstruyen; el ERP no se restaura desde el marketplace</text>
+  <text class="boxSub" x="430" y="598" text-anchor="middle">Cap. 8: volumen persistente vs base gestionada. Cap. 14: el legado sigue maestro</text>
+
+  <path class="connector" d="M 110 120 L 110 166" marker-end="url(#arrow14)"/>
+  <path class="connector" d="M 274 120 L 274 166" marker-end="url(#arrow14)"/>
+  <path class="connector" d="M 438 120 L 438 166" marker-end="url(#arrow14)"/>
+  <path class="connector" d="M 602 120 L 602 166" marker-end="url(#arrow14)"/>
+  <path class="connector" d="M 758 120 L 758 166" marker-end="url(#arrow14)"/>
+
+  <path class="dash" d="M 110 236 L 110 258 L 156 258 L 156 282" marker-end="url(#arrow14)"/>
+  <path class="dash" d="M 110 236 L 110 258 L 430 258 L 430 282" marker-end="url(#arrow14)"/>
+  <path class="dash" d="M 274 236 L 274 258 L 704 258 L 704 282" marker-end="url(#arrow14)"/>
+
+  <path class="connector" d="M 602 236 L 602 270 L 156 270 L 156 400" marker-end="url(#arrow14)"/>
+  <path class="connector" d="M 274 236 L 274 270 L 430 270 L 430 400" marker-end="url(#arrow14)"/>
+  <path class="connector" d="M 438 236 L 438 270 L 704 270 L 704 400" marker-end="url(#arrow14)"/>
+</svg>

@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 620" role="img" aria-labelledby="title desc">
+  <title id="title">Mapa de contextos del marketplace</title>
+  <desc id="desc">Contextos catalogo, checkout, pagos, envios, inventario con ACL y soporte, con relaciones customer-supplier y sistemas externos</desc>
+  <defs>
+    <marker id="arrow13" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6d7e"/>
+    </marker>
+    <style>
+      .box { stroke-width: 2; }
+      .title { font-family: Calibri, Arial, sans-serif; font-size: 14px; fill: #2c3e50; font-weight: bold; }
+      .label { font-family: Calibri, Arial, sans-serif; font-size: 12px; fill: #2c3e50; }
+      .hint { font-family: Calibri, Arial, sans-serif; font-size: 10px; fill: #555; }
+      .rel { font-family: Calibri, Arial, sans-serif; font-size: 10px; fill: #2c3e50; }
+      .legend { font-family: Calibri, Arial, sans-serif; font-size: 11px; fill: #555; }
+    </style>
+  </defs>
+
+  <text class="title" x="430" y="28" text-anchor="middle">Mapa de contextos: limites de lenguaje, no de despliegue</text>
+
+  <!-- Externos arriba -->
+  <rect class="box" x="40" y="52" width="160" height="64" rx="6" fill="#eaecee" stroke="#2c3e50"/>
+  <text class="title" x="120" y="78" text-anchor="middle">Vendedor</text>
+  <text class="hint" x="120" y="96" text-anchor="middle">publica ofertas</text>
+
+  <rect class="box" x="350" y="52" width="160" height="64" rx="6" fill="#eaecee" stroke="#2c3e50"/>
+  <text class="title" x="430" y="78" text-anchor="middle">Comprador</text>
+  <text class="hint" x="430" y="96" text-anchor="middle">busca y paga</text>
+
+  <rect class="box" x="660" y="52" width="160" height="64" rx="6" fill="#eaecee" stroke="#2c3e50"/>
+  <text class="title" x="740" y="78" text-anchor="middle">Pasarela</text>
+  <text class="hint" x="740" y="96" text-anchor="middle">cobro externo</text>
+
+  <!-- Contextos nucleo -->
+  <rect class="box" x="40" y="180" width="180" height="88" rx="6" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="title" x="130" y="214" text-anchor="middle">Catalogo</text>
+  <text class="hint" x="130" y="234" text-anchor="middle">Listing, precio, visibilidad</text>
+  <text class="hint" x="130" y="250" text-anchor="middle">supplier de checkout</text>
+
+  <rect class="box" x="340" y="180" width="180" height="88" rx="6" fill="#e8f6f3" stroke="#16a085"/>
+  <text class="title" x="430" y="214" text-anchor="middle">Checkout</text>
+  <text class="hint" x="430" y="234" text-anchor="middle">Order, lineas, totales</text>
+  <text class="hint" x="430" y="250" text-anchor="middle">customer de catalogo</text>
+
+  <rect class="box" x="640" y="180" width="180" height="88" rx="6" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="title" x="730" y="214" text-anchor="middle">Pagos</text>
+  <text class="hint" x="730" y="234" text-anchor="middle">intento de cobro</text>
+  <text class="hint" x="730" y="250" text-anchor="middle">supplier de checkout</text>
+
+  <!-- Segunda fila -->
+  <rect class="box" x="40" y="360" width="180" height="88" rx="6" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="title" x="130" y="394" text-anchor="middle">Inventario ACL</text>
+  <text class="hint" x="130" y="414" text-anchor="middle">reserva y disponibilidad</text>
+  <text class="hint" x="130" y="430" text-anchor="middle">traduce el legado</text>
+
+  <rect class="box" x="340" y="360" width="180" height="88" rx="6" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="title" x="430" y="394" text-anchor="middle">Envios</text>
+  <text class="hint" x="430" y="414" text-anchor="middle">guia, tracking, plazo</text>
+  <text class="hint" x="430" y="430" text-anchor="middle">customer de checkout</text>
+
+  <rect class="box" x="640" y="360" width="180" height="88" rx="6" fill="#ebf5fb" stroke="#2980b9"/>
+  <text class="title" x="730" y="394" text-anchor="middle">Soporte</text>
+  <text class="hint" x="730" y="414" text-anchor="middle">ticket, disputa, reembolso</text>
+  <text class="hint" x="730" y="430" text-anchor="middle">lee, no escribe Order</text>
+
+  <!-- Legado -->
+  <rect class="box" x="40" y="500" width="180" height="64" rx="6" fill="#eaecee" stroke="#2c3e50"/>
+  <text class="title" x="130" y="526" text-anchor="middle">Inventario legacy</text>
+  <text class="hint" x="130" y="544" text-anchor="middle">stock maestro SOAP</text>
+
+  <!-- Flechas externos -->
+  <path d="M 120 116 L 120 180" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <path d="M 430 116 L 430 180" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <path d="M 740 116 L 740 180" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+
+  <!-- Catalogo -> Checkout -->
+  <path d="M 220 224 L 340 224" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <text class="rel" x="280" y="216" text-anchor="middle">C/S</text>
+
+  <!-- Checkout -> Pagos -->
+  <path d="M 520 224 L 640 224" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <text class="rel" x="580" y="216" text-anchor="middle">C/S</text>
+
+  <!-- Checkout -> Inventario -->
+  <path d="M 340 250 L 220 380" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <text class="rel" x="250" y="310" text-anchor="middle">C/S</text>
+
+  <!-- Checkout -> Envios -->
+  <path d="M 430 268 L 430 360" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <text class="rel" x="468" y="320" text-anchor="middle">C/S</text>
+
+  <!-- Checkout -> Soporte -->
+  <path d="M 520 250 L 640 380" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <text class="rel" x="610" y="310" text-anchor="middle">OHS</text>
+
+  <!-- ACL -> legado -->
+  <path d="M 130 448 L 130 500" fill="none" stroke="#5d6d7e" stroke-width="2" marker-end="url(#arrow13)"/>
+  <text class="rel" x="168" y="478" text-anchor="middle">ACL</text>
+
+  <!-- Leyenda -->
+  <text class="legend" x="430" y="548" text-anchor="middle">C/S = customer/supplier    OHS = open host service    ACL = anti-corruption layer</text>
+  <text class="legend" x="430" y="568" text-anchor="middle">Shared kernel: solo Money y SellerId; un Order compartido perfora todos los limites</text>
+  <text class="legend" x="430" y="596" text-anchor="middle">Este mapa no decide monolito ni microservicios: decide que protege cada lenguaje</text>
+</svg>

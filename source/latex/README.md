@@ -4,7 +4,7 @@ Archivos para la salida PDF del cuaderno vía Pandoc + **LuaLaTeX**.
 
 | Archivo | Uso |
 |---------|-----|
-| [`cuaderno_header.tex`](cuaderno_header.tex) | Paquetes, márgenes 2.5 cm, colores y tipografía (paridad con `styles.css`) |
+| [`cuaderno_header.tex`](cuaderno_header.tex) | Paquetes, colores y tipografía (márgenes PDF en `metadata.yaml`: 1 cm izq./der./arriba) |
 | [`instalar_latex_macos.sh`](instalar_latex_macos.sh) | Instala BasicTeX + paquetes mínimos en macOS |
 
 El script [`generar_pdf.py`](../generar_pdf.py) invoca:

@@ -2,7 +2,7 @@
 """
 Generador del Cuadernillo de Arquitectura de Software (Pandoc + Python).
 
-Combina capitulo_01.md … capitulo_12.md desde el directorio source/ y genera
+Combina capitulo_01.md … capitulo_15.md desde el directorio source/ y genera
 HTML (estilos CSS) o PDF (LuaLaTeX).
 
 Requisitos del sistema:
@@ -374,7 +374,7 @@ def merge_chapters(
     if not chapters:
         print(
             f"Error: no hay capitulo_XX.md en {project_dir}. "
-            "Se esperan capitulo_01.md … capitulo_12.md."
+            "Se esperan capitulo_01.md … capitulo_15.md."
         )
         return None
 

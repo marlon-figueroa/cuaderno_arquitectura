@@ -6,12 +6,12 @@ Este directorio define **qué** debe contener el cuaderno (índice, convenciones
 
 | Archivo | Rol |
 |---------|-----|
-| [`indice.txt`](indice.txt) | Índice editorial (5 partes, 12 capítulos) y notas Pandoc/Python |
+| [`indice.txt`](indice.txt) | Índice editorial (5 partes, 15 capítulos) y notas Pandoc/Python |
 | Este README | Guía de alcance y enlace al proyecto `source/` |
 
 ## Implementación (`source/`)
 
-- Capítulos: `source/capitulo_01.md` … `source/capitulo_12.md`
+- Capítulos: `source/capitulo_01.md` … `source/capitulo_15.md`
 - Imágenes: `source/imagenes/`
 - Metadatos: `source/metadata.yaml`
 - Estilos (HTML): `source/styles.css`

@@ -4,573 +4,769 @@ part: estilos_y_patrones
 status: complete
 ---
 
-# Cap. 5: APIs, integración y ecosistemas
+# Cap. 5: Arquitecturas orientadas a eventos y sistemas distribuidos
 
 ## Objetivos de aprendizaje
 
 Al terminar este capítulo deberías poder:
 
-- Distinguir contratos **REST**, **GraphQL** y **gRPC**, y elegirlos según consumidores, latencia y acoplamiento.
-- Versionar APIs y evolucionar esquemas sin romper clientes (compatibilidad hacia atrás).
-- Diseñar un **API Gateway** y un **BFF** con autenticación, enrutado y *rate limiting*.
-- Comparar integración **punto a punto** frente a un **hub**, y usar **webhooks** con idempotencia.
-- Aplicar una **anti-corruption layer** hacia el inventario legacy del marketplace (introducido en el [Capítulo 1](capitulo_01.md)).
-- Mapear el ecosistema de partners (pasarela de pago, vendedores) y sus contratos públicos.
+- Elegir **síncrono o asíncrono** con un escenario de calidad (latencia percibida, acoplamiento temporal, degradación), no por moda.
+- Distinguir **comando, evento de dominio, evento de integración y notificación**, y elegir **pub/sub** frente a **log** según retención y replay.
+- Explicar **consistencia eventual**, CAP y PACELC en lenguaje de producto (stock, cobro, pedido) sin teoremas de pizarra.
+- Diseñar consumidores **idempotentes**, políticas de **orden** y claves de duplicado.
+- Versionar un evento de integración con **compatibilidad aditiva** y consumidores que ignoran campos desconocidos.
+- Aplicar **outbox**, **inbox**, **saga** (orquestación o coreografía) y **compensación**, y retomar el **Circuit Breaker** del Capítulo 1 en llamadas remotas.
+- Operar **fallos parciales**: timeouts, reintentos con backoff, mensajes venenosos y **DLQ**, sobre el checkout del marketplace B2C.
 
-## 1. Contratos de API: el lenguaje entre sistemas
+## 1. Síncrono y asíncrono no son morales
 
-Una **API** es un contrato: un acuerdo sobre recursos, operaciones, datos, errores y semántica temporal (síncrono, asíncrono, *timeouts*). La arquitectura no “expone endpoints”; decide **quién puede hablar con quién**, con qué garantías y a qué coste de cambio. En el marketplace B2C del [Capítulo 1](capitulo_01.md), el catálogo, el checkout, los pedidos, la pasarela de pago y los vendedores externos no comparten una base de datos: comparten **contratos**.
+Una llamada **síncrona** espera una respuesta en el mismo hilo de la petición del usuario (o del worker). Una interacción **asíncrona** publica un hecho o un comando y sigue; el resultado llega después, por otro canal o por un estado que el cliente consulta. Ninguna es “más moderna”. El Capítulo 4 te dejó un monolito modular o un recorte de pagos: **el conector** entre esas piezas es lo que este capítulo diseña.
 
-Un contrato útil responde a cinco preguntas:
+En el marketplace B2C del Capítulo 1 el comprador pulsa “Pagar”. Tres preguntas distintas:
 
-| Pregunta | Ejemplo en el marketplace |
-|----------|---------------------------|
-| ¿Quién es el consumidor? | SPA web, app móvil, partner, servicio interno |
-| ¿Qué operación de negocio representa? | Reservar stock, autorizar cobro, publicar oferta |
-| ¿Qué es estable y qué puede cambiar? | `orderId` estable; campos de promoción extensibles |
-| ¿Qué ocurre si falla o llega tarde? | Reintento idempotente; webhook con *backoff* |
-| ¿Cómo se prueba el acuerdo? | *Contract tests*, ejemplos en OpenAPI o proto |
-
-No es lo mismo un contrato **público** (vendedores, pasarela) que uno **interno** (catálogo hacia checkout). Los públicos se versionan con más rigor: hay clientes que no controlas. Los internos pueden evolucionar más rápido si equipos y *pipelines* están alineados, pero siguen siendo decisiones caras si cruzan *bounded contexts* (véase [Capítulo 3](capitulo_03.md)).
-
-### Fuente de verdad del contrato
-
-El código no es un buen contrato si cada consumidor interpreta un JSON distinto. Tres artefactos suelen ser la fuente de verdad, según el estilo:
-
-| Estilo | Artefacto | Qué congela |
-|--------|-----------|-------------|
-| REST / HTTP | OpenAPI (YAML/JSON) | Rutas, verbos, esquemas, códigos |
-| GraphQL | *Schema* (`schema.graphql`) | Tipos, queries, mutaciones, *directives* |
-| gRPC | Protocol Buffers (`.proto`) | Mensajes, RPCs, compatibilidad binaria |
-
-Esos artefactos alimentan *stubs*, validación en el borde y pruebas. Duplicar el contrato “a mano” en una wiki y en el código es la forma más rápida de mentir a los consumidores.
-
-```typescript
-// Puerto de dominio: el checkout no conoce Stripe ni Adyen
-interface PaymentGateway {
-  authorize(cmd: AuthorizePayment): Promise<PaymentIntent>;
-  capture(intentId: string): Promise<CaptureResult>;
-}
-```
-
-La inversión de dependencias del [Capítulo 1](capitulo_01.md) se aplica aquí: el dominio habla un puerto; el adaptador habla REST o gRPC hacia la pasarela real.
-
-### REST, GraphQL y gRPC en una mirada
-
-| Criterio | REST | GraphQL | gRPC |
-|----------|------|---------|------|
-| Modelo | Recursos y verbos HTTP | Grafo de tipos y consultas | RPC con mensajes binarios |
-| Forma del payload | JSON (habitual) | JSON (habitual) | Protobuf (binario) |
-| Consumidores típicos | Web, partners, públicos | BFF, móviles, agregación | Servicio a servicio |
-| Caché HTTP | Natural (GET, ETag) | Más difícil (POST único) | No aplica el mismo modelo |
-| Streaming | Limitado (SSE, chunked) | *Subscriptions* | Streams bidireccionales |
-| Herramientas de borde | Maduras (API Gateway) | Gateway + complejidad de query | Sidecar / mesh, HTTP/2 |
-| Acoplamiento | Medio (URL + esquema) | Alto si el esquema crece sin gobierno | Alto en `.proto` compartido |
-
-Ninguno es “el correcto”. En el marketplace suele convivir: REST público para partners, GraphQL (o REST agregado) en el BFF web/móvil, y gRPC entre checkout e inventario cuando la latencia y el contrato cerrado importan.
-
-## 2. REST en el marketplace: recursos, semántica e idempotencia
-
-REST no es “JSON por HTTP”. Es modelar **recursos** con identificadores estables, usar la semántica de los verbos y hacer explícitos los errores. Un listado de productos no es un RPC `getProducts()` disfrazado: es `GET /v1/products` con paginación, filtros y caché.
-
-### Recursos del marketplace (extracto)
-
-| Recurso | Operaciones habituales | Notas |
-|:--------------------------|:-----------------------|:-----------------------------------------------|
-| `/v1/products` | GET lista, GET por id | Lectura intensa; candidata a caché (Cap. 1) |
-| `/v1/carts/{id}` | GET, PATCH | Estado de sesión; no es el pedido |
-| `/v1/orders` | POST crear, GET por id | POST debe ser **idempotente** con clave |
-| `/v1/orders/{id}/` `cancellations` | POST | Subrecurso: acción con efecto de negocio |
-| `/v1/vendors/{id}/` `offers` | PUT/PATCH | El vendedor es dueño del *offer*, no del catálogo canónico |
-
-: Recursos del marketplace {tbl-colwidths="[36,28,36]"}
-
-Evita verbos en la URL (`/createOrder`). Si la operación no encaja en un recurso, suele ser un **comando** (POST a un subrecurso) o un evento ([Capítulo 4](capitulo_04.md)), no un GET con efectos.
-
-### Idempotencia en cobros y pedidos
-
-Crear un pedido o autorizar un pago **no** es seguro de reintentar sin diseño. La red, el API Gateway y el cliente reenviarán. El contrato debe incluir una clave de idempotencia (`Idempotency-Key`) cuyo alcance sea el consumidor y la operación.
-
-```yaml
-openapi: 3.1.0
-info:
-  title: Marketplace Orders API
-  version: "1.3.0"
-paths:
-  /v1/orders:
-    post:
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateOrder"
-      responses:
-        "201":
-          description: Pedido creado o replay de la misma clave
-        "409":
-          description: Clave reutilizada con cuerpo distinto
-```
-
-El mismo cuerpo + la misma clave = la misma respuesta. Un cuerpo distinto con la misma clave = conflicto. Sin esta regla, un doble clic en checkout duplica cobros.
-
-> **Detén y diseña.** Escribe la `Idempotency-Key` de `POST /v1/orders` en tu marketplace: qué incluye (`userId`, carrito, monto) y qué pasa si el segundo POST trae otro cuerpo. Una frase basta.
-
-### Errores y compatibilidad de forma
-
-Un modelo de error estable (`code`, `message`, `details`) es parte del contrato. Cambiar `stock_insufficient` a `inventory.outOfStock` sin periodo de deprecación rompe *fronts* y partners. Los códigos HTTP comunican la clase (4xx cliente, 5xx servidor); el `code` de negocio permite ramificar sin *parsear* texto libre.
-
-## 3. GraphQL y gRPC: cuándo compensan su coste
-
-### GraphQL en el BFF
-
-La SPA y la app móvil no necesitan el mismo grafo de datos. GraphQL brilla cuando el consumidor **agrega** catálogo, precio, disponibilidad y *badges* de envío en una ronda, y cuando los equipos de cliente evolucionan pantallas más rápido que los recursos REST internos.
-
-```graphql
-# schema.graphql (extracto conceptual en el BFF)
-type Product {
-  id: ID!
-  title: String!
-  price: Money!
-  availability: Availability
-}
-
-type Query {
-  product(id: ID!): Product
-  search(q: String!, first: Int = 20): ProductConnection!
-}
-```
-
-Costes reales: autorización **por campo**, queries costosas (`first: 10000`), caché más difícil que en GET REST, y un esquema que se convierte en un modelo canónico accidental si nadie lo gobierna. Un BFF GraphQL **no** sustituye el catálogo interno: lo *orquesta*.
-
-### gRPC entre servicios
-
-gRPC encaja en llamadas **internas**, de baja latencia, con contrato cerrado: checkout pregunta stock al adaptador de inventario; el worker de envíos confirma con el servicio de pedidos. Protobuf fuerza tipos y da compatibilidad binaria si respetas las reglas de campos (añadir opcionales, no reutilizar *tags*).
-
-Trade-off: peor experiencia para partners (herramientas HTTP/JSON, *debugging* en el navegador) y más fricción en el API Gateway clásico. No expongas gRPC como API pública del marketplace salvo que el partner sea un sistema, no un equipo web.
+| Pregunta | Síncrono encaja si… | Asíncrono encaja si… |
+|----------|---------------------|----------------------|
+| ¿El usuario necesita la respuesta ahora? | “¿Cobré o no?” | “¿Salió el correo de confirmación?” |
+| ¿El otro sistema puede estar caído? | Debes fallar o degradar en la misma petición | Puedes diferir (envío, ranking, comisión) |
+| ¿Acoplamiento temporal? | Checkout no puede continuar sin stock reservado | Catálogo no debe bloquearse porque el worker de mails esté lento |
 
 ```mermaid
-%% bw
-%%{init: {'theme': 'base', 'themeVariables': {
-  'background': '#ffffff',
-  'primaryColor': '#ffffff',
-  'primaryTextColor': '#000000',
-  'primaryBorderColor': '#000000',
-  'lineColor': '#000000',
-  'textColor': '#000000',
-  'mainBkg': '#ffffff',
-  'nodeBorder': '#000000',
-  'edgeLabelBackground': '#ffffff'
-}, 'flowchart': {'useMaxWidth': false, 'nodeSpacing': 56, 'rankSpacing': 64}}}%%
-flowchart LR
-  spaWeb[SPA Web]
-  appMovil[App movil]
-  bffWeb[BFF Web]
-  bffMovil[BFF Movil]
-  apiGw[API Gateway]
-  catalogo[Catalogo REST]
-  checkout[Checkout gRPC]
-  spaWeb --> bffWeb
-  appMovil --> bffMovil
-  bffWeb --> apiGw
-  bffMovil --> apiGw
-  apiGw --> catalogo
-  apiGw --> checkout
-  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
-  class spaWeb,appMovil,bffWeb,bffMovil,apiGw,catalogo,checkout bw
-  linkStyle default stroke:#000000,stroke-width:1.5px
-```
-
-La figura resume una decisión frecuente: **diversidad en el borde, pocos protocolos hacia el dominio**.
-
-## 4. Versionado y compatibilidad
-
-Versionar no es poner `/v2` en cada cambio de campo. Es una política de **compatibilidad** más un calendario de deprecación. El atributo de calidad aquí es **mantenibilidad de consumidores** frente a **velocidad de evolución** del proveedor ([Capítulo 1](capitulo_01.md), trade-offs).
-
-### Cambios compatibles e incompatibles
-
-| Tipo de cambio | ¿Rompe clientes? | Ejemplo |
-|----------------|------------------|---------|
-| Añadir campo opcional en JSON | No, si ignoran desconocidos | `badges: ["express"]` |
-| Añadir valor de enumeración | A veces | Nuevo `status: HELD` |
-| Renombrar o quitar campo | Sí | `title` → `name` |
-| Cambiar semántica de un código | Sí | `201` ahora significa “aceptado asíncrono” |
-| Cambiar URL o verbo | Sí | `POST /orders` → `PUT /orders` |
-
-Regla práctica: los clientes **deben ignorar campos desconocidos**; el servidor **no debe exigir** campos nuevos en la misma versión mayor. En Protobuf: no reutilices números de campo; marca *deprecated* antes de retirar.
-
-### Estrategias de versionado
-
-| Estrategia | Cómo se ve | Encaja cuando… | Riesgo |
-|------------|------------|----------------|--------|
-| URL (`/v1`, `/v2`) | Explícita para partners | Contratos públicos, SLAs | Duplicar superficie para siempre |
-| Cabecera (`Accept-Version`) | Una ruta, varias versiones | Mismo recurso, evoluciones | Más difícil de probar a ojo |
-| Evolución compatible sin versión mayor | Un solo contrato | APIs internas disciplinadas | Un cambio “pequeño” rompe a todos |
-
-En el marketplace: **`/v1` para partners y pasarela**; evolución aditiva en APIs internas con *contract tests*. Una v2 se justifica cuando el modelo de negocio cambia (por ejemplo, pedidos multi-vendedor con *split payment*), no cuando un campo se llama distinto.
-
-```typescript
-type OrderV1 = {
-  id: string;
-  status: "CREATED" | "PAID" | "SHIPPED";
-  total: Money;
-};
-
-// Compatible: nuevo campo opcional, mismos estados
-type OrderV1_1 = OrderV1 & {
-  estimatedDelivery?: string;
-};
-```
-
-Deprecación: anuncia fecha, métricas de uso por consumidor, y un periodo en el que v1 y v1.1 coexisten. Sin observabilidad de quién llama qué, la v2 es un acto de fe.
-
-## 5. API Gateway, BFF y *rate limiting*
-
-El **API Gateway** es el borde HTTP del sistema: TLS, autenticación, enrutado, cuotas, correlación de trazas y, a menudo, transformación ligera. No es el lugar para reglas de precio o de stock. Si el gateway conoce “cómo se calcula el envío”, has movido dominio al borde y cada cambio de negocio exige redeploy del perímetro.
-
-### Qué sí y qué no en el gateway
-
-| Sí (preocupaciones transversales) | No (dominio) |
-|-----------------------------------|--------------|
-| Autenticación y validación de *tokens* | Cálculo de descuentos |
-| *Rate limiting* y *throttling* | Orquestación de sagas de pedido |
-| Enrutado `/v1/catalog/**` | Traducir el modelo SAP a dominio (eso es ACL) |
-| Terminación TLS, CORS | Persistir pedidos |
-| Cabeceras de correlación | Decidir el transportista |
-
-El detalle de identidad, mTLS y secretos se profundiza en el [Capítulo 9](capitulo_09.md). Aquí basta: el gateway **aplica** política; no la inventa ad hoc por *endpoint*.
-
-> **Detén y diseña.** ¿El gateway de tu mapa calcula precios o stock? Si la respuesta es sí, esa regla debe bajar al dominio: anótalo como olor para el laboratorio.
-
-### Backend for Frontend (BFF)
-
-Un **BFF** es una API pensada para **un tipo de cliente**. El BFF web agrega listados, sesión y fragmentos de CMS. El BFF móvil recorta payloads y usa *push*. El BFF de partners no existe como “página”: es un producto de API con *scopes* y webhooks.
-
-```mermaid
-%% bw
-%%{init: {'theme': 'base', 'themeVariables': {
-  'background': '#ffffff',
-  'primaryColor': '#ffffff',
-  'primaryTextColor': '#000000',
-  'primaryBorderColor': '#000000',
-  'lineColor': '#000000',
-  'textColor': '#000000',
-  'mainBkg': '#ffffff',
-  'nodeBorder': '#000000',
-  'edgeLabelBackground': '#ffffff'
-}, 'flowchart': {'useMaxWidth': false, 'nodeSpacing': 70, 'rankSpacing': 70}}}%%
-flowchart TB
-  spa[SPA Web]
-  movil[App movil]
-  partner[Partner vendedor]
-  bffWeb[BFF Web]
-  bffMovil[BFF Movil]
-  gw[API Gateway]
-  cat[Catalogo]
-  chk[Checkout]
-  spa --> bffWeb --> gw
-  movil --> bffMovil --> gw
-  partner --> gw
-  gw --> cat
-  gw --> chk
-  classDef bw fill:#ffffff,stroke:#000000,stroke-width:1.5px,color:#000000
-  class spa,movil,partner,bffWeb,bffMovil,gw,cat,chk bw
-  linkStyle default stroke:#000000,stroke-width:1.5px
-```
-
-Sin BFF, la SPA acaba haciendo ocho *round-trips* o el catálogo acaba con un DTO “para la home” que no sirve a nadie más. El anti-patrón simétrico es un único “BFF dios” que conoce todas las pantallas de todos los canales.
-
-### *Rate limiting*
-
-Limitar ritmo protege disponibilidad y coste. No es un detalle de infraestructura: es un escenario de calidad (“en rebajas, un *scraper* no tumba el checkout”).
-
-| Dimensión | Ejemplo marketplace |
-|-----------|---------------------|
-| Clave | `consumerId`, IP, `userId`, API key de partner |
-| Ventana | 120 lecturas/min en catálogo público; 10 POST/s en checkout |
-| Respuesta | `429` + `Retry-After` |
-| Excepciones | Tráfico interno de BFF con cuota más alta |
-
-```yaml
-rateLimits:
-  - id: publicCatalog
-    window: 1m
-    maxRequests: 120
-    key: consumerId
-  - id: checkoutWrite
-    window: 1s
-    maxRequests: 10
-    key: userId
-  - id: partnerIngest
-    window: 1h
-    maxRequests: 5000
-    key: apiKey
-```
-
-Combina cuotas con *circuit breaker* y *timeouts* del [Capítulo 4](capitulo_04.md): un partner lento no debe agotar hilos del gateway. El *bulkhead* (aislar pools) evita que el catálogo público se coma el presupuesto del checkout.
-
-## 6. Integración: punto a punto, hub y webhooks
-
-Integrar es decidir **topología** y **tiempo**. Dos servicios que se llaman HTTP en cadena son integración **punto a punto**. Tres partners que publican al mismo *broker* o *event bus* se acercan a un **hub**. Los **webhooks** son HTTP *push* hacia un consumidor que no quieres acoplar a tu bus interno.
-
-### Punto a punto frente a hub
-
-```mermaid
-flowchart LR
-  subgraph p2p [Punto a punto]
-    chkA[Checkout]
-    payA[Pasarela]
-    invA[Inventario]
-    vendA[Vendedor]
-    chkA --> payA
-    chkA --> invA
-    chkA --> vendA
+sequenceDiagram
+  autonumber
+  participant C as Comprador
+  participant Api as API checkout
+  participant Pay as Pasarela
+  participant Q as Cola o log
+  participant Mail as Worker correo
+  rect rgb(214, 228, 240)
+    Note over C,Pay: cobro sincrono
+    C->>Api: confirmar pedido
+    activate Api
+    Api->>Pay: cobro sincrono
+    activate Pay
+    Pay-->>Api: autorizado
+    deactivate Pay
+    Api-->>C: pedido pagado
   end
-  subgraph hub [Hub de integracion]
-    chkB[Checkout]
-    busB[Hub eventos]
-    payB[Pasarela]
-    invB[Inventario]
-    vendB[Vendedor]
-    chkB --> busB
-    busB --> payB
-    busB --> invB
-    busB --> vendB
+  rect rgb(232, 238, 244)
+    Note over Api,Mail: notificacion asincrona
+    Api->>Q: OrderPaid
+    deactivate Api
+    Q->>Mail: OrderPaid
+    activate Mail
+    Mail-->>Q: ack
+    deactivate Mail
   end
 ```
 
-| | Punto a punto | Hub (eventos / broker) |
-|--|---------------|-------------------------|
-| Acoplamiento | Alto: cada nuevo destino toca al origen | Bajo: se suscribe quien necesita |
-| Operación | Fácil de seguir en un par | Requiere esquema, DLQ, replay |
-| Encaja | 2–3 integraciones estables | Muchos consumidores, auditoría |
-| Riesgo | “Espagueti” de HTTP | Complejidad del [Capítulo 4](capitulo_04.md) |
+El cobro es síncrono porque el escenario de calidad es “el comprador se va con un sí o un no en menos de N segundos”. El correo es asíncrono porque un SMTP caído no debe deshacer el cobro. Mezclar los dos en un solo `await sendEmail()` dentro de `placeOrder` es el acoplamiento que el Capítulo 4 ya señaló.
 
-En el marketplace: checkout **sí** llama a la pasarela de forma síncrona para autorizar (el comprador espera). Notificar al vendedor, al motor de fraude y al analítico **no** debe ser tres HTTP más en esa misma petición: ahí el hub (o al menos una cola) paga su coste.
+### Acoplamiento temporal y espacial
 
-Un ESB clásico que contiene reglas de negocio es un hub que se convierte en monolito de integración. Prefiere un *broker* tonto y consumidores inteligentes, o un iPaaS solo para partners que no puedes reescribir.
+Hohpe y Woolf (EIP) distinguen **espacio** (¿conozco al otro extremo?) y **tiempo** (¿debe estar vivo ahora?). HTTP a un servicio de envíos acopla ambas. Un evento `OrderPaid` en un log desacopla tiempo (envíos puede ir atrasado) y, si el contrato es el esquema del evento, también espacio (catálogo no conoce la URL de envíos). El Capítulo 6 profundiza contratos de API; aquí importa que **el evento es un contrato**, no un log de depuración.
 
-### Webhooks
+### Anti-patrón: asíncrono para esconder latencia mala
 
-Un webhook es: “cuando ocurra X, POST JSON a la URL que registraste”. Los vendedores reciben `order.paid`; la pasarela nos llama `payment.succeeded`. El contrato incluye firma HMAC, reintentos, *timeout* corto y **idempotencia** en el receptor (el mismo evento puede llegar dos veces).
+Meter en una cola una reserva de stock que el comprador necesita ver confirmada no hace el sistema más resiliente: hace la UI mentirosa. Si el invariante es “no vender de más”, o reservas de forma síncrona (módulo o servicio de inventario) o diseñas una compensación visible (“te avisaremos si no hay stock”) con política de negocio explícita. Lo asíncrono no borra invariantes; los **aplaza**.
 
-```typescript
-type OrderPaidWebhook = {
-  id: string;
-  type: "order.paid";
-  occurredAt: string;
-  data: { orderId: string; vendorId: string };
-};
+## 2. Tipos de mensaje, pub/sub y log
 
-async function handleVendorWebhook(evt: OrderPaidWebhook): Promise<void> {
-  if (await alreadyProcessed(evt.id)) return;
-  await markProcessed(evt.id);
-  await notifyVendor(evt.data);
-}
+Llamar “evento” a todo produce sagas accidentales. Cuatro tipos, con nombres en inglés en el cable y explicación en español:
+
+| Tipo | Intención | Ejemplo en el marketplace | Quién lo consume |
+|------|-----------|---------------------------|------------------|
+| **Command** | “Haz esto”; hay un destinatario esperado | `ChargePayment`, `ReserveStock` | Un dueño (pagos, adaptador de inventario) |
+| **Domain event** | “Esto ocurrió” dentro de un módulo | `OrderPlaced` en checkout | El propio módulo y, a veces, integraciones |
+| **Integration event** | Hecho **estable** para otros contextos | `OrderPaid` con `orderId`, `amount`, `sellerId` | Envíos, comisiones, notificaciones |
+| **Notification** | “Pasa algo; ve a mirar el detalle” | `OrderPaidNotice` con solo `orderId` | Quien luego llama a la API de pedidos |
+
+Los eventos de integración se versionan como una API (Capítulo 6). Si publicas el agregado entero de pedidos, has acoplado el esquema interno al mundo. Prefiere un payload **mínimo y estable**.
+
+```yaml
+# Contrato de integracion (ejemplo)
+type: OrderPaid
+version: 1
+occurredAt: "2026-11-11T15:04:05Z"
+idempotencyKey: "order_8891_paid"
+data:
+  orderId: "8891"
+  buyerId: "b-17"
+  amount:
+    cents: 4590
+    currency: "EUR"
+  sellerIds: ["s-4", "s-9"]
 ```
 
-No uses webhooks como cola interna entre tus propios servicios: perderás orden, *backpressure* y trazas. Para eso está el estilo del [Capítulo 4](capitulo_04.md). Los webhooks son el adaptador hacia **sistemas que no son tuyos**. Recibir esos POST con *burst* irregular es un candidato a runtime por invocación en el [Capítulo 7](capitulo_07.md); el contrato (firma, idempotencia, `eventId`) no cambia.
+### Versionado de eventos: aditivo, rename y unknown
 
-## 7. Anti-corruption layer hacia el inventario legacy
+Un evento de integración vive más que el despliegue que lo publicó. Checkout, envíos, comisiones y el proyector de “mis pedidos” (Capítulo 7) no suben de versión el mismo minuto. El contrato tiene que sobrevivir a esa ventana: productor nuevo con consumidor viejo, y productor viejo con consumidor nuevo.
 
-El [Capítulo 1](capitulo_01.md) sitúa un **inventario legacy** fuera de la tienda: sistema maestro de stock, a menudo un ERP con identificadores, unidades y estados que no coinciden con el dominio del marketplace (“SKU comercial” frente a “material SAP”, “disponible a la venta” frente a “en almacén pero reservado”).
+**Compatibilidad aditiva.** Añadir un campo **opcional** es el cambio barato. `promisedShipBy` en `OrderPaid` v1.1 no obliga a envíos v1 a leerlo. El consumidor viejo ignora lo que no conoce y sigue creando el manifiesto. El consumidor nuevo, si el campo falta (mensaje v1 aún en el log), aplica un valor por defecto de negocio o deja la fecha vacía. Esa es la misma regla que el Capítulo 6 pide a los clientes REST: **ignorar unknown**.
 
-Una **anti-corruption layer (ACL)** es un adaptador que **traduce** modelos y no deja filtrar el lenguaje legacy hacia catálogo, checkout o la SPA. Es el patrón de DDD (Evans) aplicado a integración: el dominio permanece limpio; el legado permanece inevitable.
+**Campo opcional frente a rename.** Renombrar `amount` a `total` rompe a todo consumidor que aún lee `amount`. El productor, durante una ventana, publica **los dos** campos (expand). Cuando las métricas de consumo muestran que nadie lee `amount`, se retira (contract). Quitar o renombrar en el mismo *release* es un corte de integración, no un “limpieza de YAML”.
+
+**Consumidor que ignora unknown.** El deserializador no debe fallar porque llegó `promisedShipBy`. Un `additionalProperties: false` en el consumidor convierte cada campo aditivo en un incidente. El *contract test* del Capítulo 6 debe incluir un payload v1.1 contra el consumidor v1 y exigir que el efecto de negocio (manifiesto, comisión) ocurra igual.
+
+```yaml
+# OrderPaid v1 (publicado hoy)
+type: OrderPaid
+version: 1
+eventId: "evt_7f3a"
+occurredAt: "2026-11-11T15:04:05Z"
+idempotencyKey: "order_8891_paid"
+data:
+  orderId: "8891"
+  buyerId: "b-17"
+  amount:
+    cents: 4590
+    currency: "EUR"
+  sellerIds: ["s-4", "s-9"]
+```
+
+```yaml
+# OrderPaid v1.1 (aditivo: campo opcional; v1 sigue valido)
+type: OrderPaid
+version: 1.1
+eventId: "evt_7f3a"
+occurredAt: "2026-11-11T15:04:05Z"
+idempotencyKey: "order_8891_paid"
+data:
+  orderId: "8891"
+  buyerId: "b-17"
+  amount:
+    cents: 4590
+    currency: "EUR"
+  sellerIds: ["s-4", "s-9"]
+  promisedShipBy: "2026-11-14"   # opcional; consumidores v1 lo ignoran
+```
+
+| Cambio | ¿Compatible? | Qué hace el consumidor v1 | Qué documentas |
+|--------|--------------|---------------------------|----------------|
+| Añadir `promisedShipBy` opcional | Sí, si ignora unknown | Crea el envío; no usa la fecha | Changelog v1.1; campo no obligatorio |
+| Añadir valor de enum `channel: APP` | A veces | Si el enum es cerrado, puede ir a DLQ | Periodo en el que el valor nuevo no es obligatorio para actuar |
+| Renombrar `amount` → `total` | No, salvo dual-write | No encuentra el importe | Expand: publicar ambos; contract después |
+| Quitar `sellerIds` | No | Comisión y envío multi-vendedor se rompen | Nueva versión mayor o no quitar |
+| Meter el agregado `Order` entero | Acopla el esquema interno | Cualquier ALTER de checkout es un *breaking change* | Payload mínimo (sección 2) |
 
 ```mermaid
 flowchart LR
-  checkout[Checkout]
-  catalogo[Catalogo]
-  acl[ACL inventario]
-  erp[Inventario legacy]
-  checkout --> acl
-  catalogo --> acl
-  acl --> erp
+  prodV11[Productor OrderPaid v1.1]
+  logPaid[Log OrderPaid]
+  consV1[Consumidor envios v1]
+  consV11[Consumidor comisiones v1.1]
+  prodV11 --> logPaid
+  logPaid --> consV1
+  logPaid --> consV11
+  consV1 -->|ignora promisedShipBy| shipOk[Manifiesto creado]
+  consV11 -->|lee promisedShipBy| commOk[Comision con fecha]
 ```
 
-### Qué traduce la ACL
+El recorte del Capítulo 4 convierte este YAML en frontera de despliegue. Mientras checkout y envíos viven en el mismo proceso, un rename se recompila. Tras extraer pagos, `OrderPaid` es el lenguaje publicado: versionarlo mal obliga a coordinar tres *releases*. El Capítulo 7 proyecta lecturas a partir de estos hechos; un payload gordo o un rename silencioso deja el índice y “mis pedidos” a merced del esquema interno de checkout.
 
-| Concepto marketplace | Concepto legacy típico | Responsabilidad de la ACL |
-|----------------------|------------------------|---------------------------|
-| `sku` / `offerId` | Código material + centro | Tabla de correspondencia |
-| `availableForSale` | Varios estados de almacén | Regla de proyección |
-| Reserva al crear pedido | Documento de reserva ERP | Mapeo de comando + timeout |
-| Error de negocio | Código RFC / *fault* SOAP | `code` estable en la API |
+Una versión mayor (`OrderPaid` v2) se justifica cuando el hecho de negocio cambia (por ejemplo, *split payment* con importes por vendedor), no cuando un campo se llama distinto. Durante la coexistencia, publicas v1 y v2 o mantienes v1 aditivo. El log retiene mensajes viejos: un consumidor que hace replay (sección 2) debe seguir entendiendo v1 aunque el productor ya emita v1.1.
 
-Sin ACL, cada equipo copia un cliente SOAP, interpreta mal un estado y el checkout vende lo que el almacén no puede servir. Con ACL, hay **una** traducción, *timeouts* y un *circuit breaker* hacia el ERP (patrón del [Capítulo 1](capitulo_01.md) y resiliencia del [Capítulo 4](capitulo_04.md)).
+El sobre también se versiona. `eventId` identifica **esta** emisión; `idempotencyKey` identifica el **hecho de negocio** (`order_8891_paid`). Si el publicador de outbox reenvía, el `eventId` puede repetirse o ser nuevo según implementación: el inbox debe documentar cuál usa como PK. Lo estable para el consumidor es no crear dos manifiestos del mismo pedido pagado. Cambia `cents` de entero a texto y has publicado un incompatible disfrazado de “el JSON sigue parseando”. El tipo forma parte del contrato, igual que en OpenAPI (Capítulo 6).
 
-La ACL puede hablar REST hacia dentro y SOAP, ficheros o tablas hacia fuera. Lo que no debe hacer es **persistir reglas de precio** ni convertirse en el segundo catálogo. Si el ERP es lento, la táctica es caché de lectura y reserva asíncrona con compensación, no “llamar al ERP desde la SPA”.
+Operación mínima: métrica de consumidores por `version`, alerta si aparece un `type` desconocido, y un *contract test* que alimente al consumidor v1 con el fixture v1.1. Sin esa prueba, el primer campo opcional se descubre en el 11.11, cuando checkout ya desplegó y envíos aún no.
+
+### Pub/sub: fan-out, poca memoria
+
+En **publicación/suscripción** un broker entrega el mensaje a los suscriptores vivos (o con colas por suscriptor, según el producto). Encaja con notificaciones, invalidación de caché, “el vendedor acaba de publicar”. La retención suele ser corta. Si el worker de envíos estuvo apagado tres días, **no esperes replay completo** salvo que el producto lo ofrezca con colas durables.
+
+### Log: append-only, offset, replay
+
+Un **log** (el modelo de Kafka y similares) persiste la secuencia. Cada consumidor guarda un **offset**. Puedes reconstruir una proyección de “pedidos pagados por vendedor” desde cero. Encaja con integraciones que deben **ponerse al día**, auditorías y varios consumidores independientes del mismo hecho `OrderPaid`.
+
+![Figura 4.1 — Pub/sub entrega en fan-out con poca retencion; el log guarda la secuencia y cada consumidor avanza su offset.](imagenes/fig04_pubsub_vs_log.svg)
+
+| Criterio | Pub/sub (colas / topics volatiles) | Log de eventos |
+|----------|------------------------------------|----------------|
+| Retención | Horas o hasta ack | Días a compactación por clave |
+| Replay | Limitado; a menudo reinyectar a mano | Natural (mover offset) |
+| Orden | Por cola o no hay | Por partición / clave |
+| Fan-out | Fácil (N colas o N suscripciones) | Grupos de consumidores |
+| Uso típico en el marketplace | Correos, webhooks de “aviso” | `OrderPaid` para envíos, comisiones, analítica |
+
+No necesitas un log el día uno del monolito modular. Un outbox a una cola durable ya desacopla SMTP. El log aparece cuando **varios consumidores** deben leer la misma historia y **reconstruir** estado. Elegir Kafka “por si acaso” es el YAGNI del Capítulo 1 aplicado a infraestructura.
+
+```mermaid
+flowchart TD
+  q{Varios consumidores deben reconstruir la misma historia?}
+  q -->|No: un aviso, un mail| pub[Cola o pub/sub durable]
+  q -->|Si: envios + comisiones + analitica de OrderPaid| log[Log con offset]
+  pub --> yagni[Outbox a una cola basta en el monolito modular]
+  log --> replay[Replay y grupos de consumidores]
+```
+
+### Event sourcing no es obligatorio
+
+**Event sourcing** guarda el estado como secuencia de hechos del agregado. Es un patrón de **persistencia**, no un sinónimo de “arquitectura orientada a eventos”. Puedes emitir `OrderPaid` desde un modelo CRUD en PostgreSQL (outbox) sin event sourcing. Introducir sourcing en checkout el mismo trimestre del recorte de pagos (Capítulo 4) suele ser dos migraciones a la vez. Este cuaderno no lo exige.
+
+## 3. Consistencia, CAP y PACELC en el mostrador
+
+El comprador cree que hay una sola verdad: “pagué, el pedido existe, el stock bajó, el vendedor se enteró”. En un proceso con una transacción (monolito clásico, Capítulo 4) casi es cierto. En distribución, **cada dueño de datos** confirma lo suyo. El sistema es correcto si las **inconsistencias transitorias** están acotadas y son observables.
+
+### CAP, sin teatro
+
+Brewer: en un particionado de red, un sistema de datos elige **consistencia** (todos ven lo mismo) o **disponibilidad** (sigo aceptando escrituras). No eliges CAP en un slide; eliges qué hace checkout si **no habla** con el adaptador de inventario:
+
+- **Priorizar consistencia:** rechaza el pedido (“no pude reservar”). El comprador espera. No vendes de más.
+- **Priorizar disponibilidad:** acepta el pedido y reconcilias después (compensación, cola de “stock pendiente”). Puedes vender de más o cancelar.
+
+Ninguna es gratis. Documenta la elección en una mini-ADR (Capítulo 2) ligada a un escenario: “en partición con el legado, no vendemos; error explícito al comprador”.
+
+### PACELC, el resto del tiempo
+
+Abadi: si hay **Partición**, ¿A o C? **Else** (sin partición), ¿**Latencia** o **Consistencia**? Incluso con la red sana, replicar el catálogo a una caché o a un índice de búsqueda es elegir **L**: el precio en listado puede ir 60 s atrasado (la ADR de caché del Capítulo 1). El cobro, en cambio, elige **C** respecto a la pasarela: no prometes “pagado” con un saldo sucio.
+
+| Flujo | Sin partición | Con partición hacia un dependiente |
+|-------|---------------|-------------------------------------|
+| Listado / búsqueda | Acepta staleness (L) | Sirve caché o réplica; no tumba el sitio |
+| Checkout vs pasarela | Espera respuesta (C percibida) | Falla o reintenta acotado; no inventes “pagado” |
+| Checkout vs inventario legado | Reserva síncrona si el SLA lo permite | Política de negocio: rechazar o pedido condicional |
+| Envíos tras `OrderPaid` | Eventual: el manifiesto tarda segundos | El log retiene; envíos se pone al día |
+
+### El pedido como máquina de estados, no como fila mágica
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> PendienteCobro
+  PendienteCobro --> Pagado: PaymentCaptured
+  PendienteCobro --> Cancelado: cobro rechazado o timeout
+  Pagado --> EnPreparacion: StockCommitted
+  Pagado --> ReembolsoPendiente: stock insuficiente
+  EnPreparacion --> Enviado: ShipmentDispatched
+  ReembolsoPendiente --> Cancelado: refund OK
+```
+
+Cada transición la **dueña** un módulo o servicio. Pagos no pone `Enviado`. Envíos no pone `Pagado`. La consistencia del producto es la **composición** de esas máquinas, no un `UPDATE` global.
+
+## 4. Idempotencia, duplicados y orden
+
+En sistemas distribuidos el contrato de entrega más común es **al menos una vez**: el broker reentrega si no hubo ack, el cliente reintenta si hubo timeout, el comprador pulsa dos veces. “Exactamente una vez” de punta a punta es marketing o un recorte muy estrecho (una cola, un consumidor, un almacén). Diseña como si **todo llegara dos veces**.
+
+### Idempotencia
+
+Una operación es **idempotente** si aplicarla N veces deja el mismo estado que una. `chargeOrder` con `idempotencyKey` estable (`order_8891_paid`) debe devolver el mismo `ChargeResult` la segunda vez, no un segundo cargo. La pasarela suele ofrecer la misma semántica; tu tabla `payment_attempts` debe respetarla **antes** de llamar.
 
 ```typescript
-interface InventoryPort {
-  available(sku: string, qty: number): Promise<Availability>;
-  reserve(orderId: string, lines: Line[]): Promise<Reservation>;
+async function chargeOrder(cmd: ChargeCommand, store: PaymentStore, gateway: PaymentGateway) {
+  const existing = await store.findByKey(cmd.idempotencyKey);
+  if (existing) return existing.result; // no segundo cobro
+
+  const result = await gateway.charge(cmd);
+  await store.save({ key: cmd.idempotencyKey, result });
+  return result;
 }
+```
 
-class LegacyInventoryAcl implements InventoryPort {
-  constructor(private sap: SapMaterialsClient) {}
+Los consumidores de `OrderPaid` también: insertar un `shipment` con clave `orderId` (unique) o guardar `processed_events`. Sin eso, dos entregas = dos manifiestos de envío.
 
-  async available(sku: string, qty: number): Promise<Availability> {
-    const material = await this.sap.readMaterial(toSapId(sku));
-    return toAvailability(material, qty);
+```sql
+-- Consumidor de envíos: la segunda entrega del mismo orderId no crea otro manifiesto
+INSERT INTO shipments (order_id, status)
+VALUES ('8891', 'scheduled')
+ON CONFLICT (order_id) DO NOTHING;
+
+-- Tabla de procesados si el efecto no tiene unique natural
+INSERT INTO processed_events (idempotency_key, consumer)
+VALUES ('order_8891_paid', 'shipping')
+ON CONFLICT (idempotency_key, consumer) DO NOTHING;
+```
+
+### Orden: global es un mito útil
+
+Orden **total** de todos los eventos del marketplace no escala y casi nunca se necesita. Orden **por clave** sí: los eventos de un `orderId` en la misma partición llegan en orden de append. Los de dos pedidos distintos pueden intercalarse. No diseñes un consumidor que asuma “todos los `ListingUpdated` del mundo en orden de reloj de pared”.
+
+Si envíos recibe `OrderPaid` antes que un hipotético `FraudCleared` y ambos importan, o bien **unificas** el hecho (`OrderReadyToShip`) o bien el consumidor es una máquina de estados que **espera** (y tiene timeout). Reordenar en el consumidor con buffers infinitos es un sistema nuevo, peor.
+
+### Relojes y “quién ganó”
+
+No compares `updated_at` de dos bases para resolver conflictos de stock. Usa versiones de agregado, timestamps del log, o “el dueño gana” (el legado de inventario es maestro; tu `stock_snapshots` es caché). El Capítulo 4 ya prohibió dos escritores; este capítulo prohíbe **arbitraje por reloj local**.
+
+## 5. Outbox, saga y compensación
+
+Tres patrones que aparecen juntos en el checkout. No son adornos: son la respuesta a “ya no hay una transacción que cubra pedido + cobro + stock + correo”.
+
+### El problema de la doble escritura
+
+Checkout escribe `orders` y publica `OrderPaid` en el broker en dos I/O. Si el proceso muere en medio: pedido sin evento, o evento sin pedido. Los consumidores no pueden fiarse. El **outbox** mete el evento en **la misma transacción** que el estado:
+
+1. Transacción local: `UPDATE orders` + `INSERT outbox`.
+2. Un publicador lee el outbox, publica, marca enviado.
+3. El publicador es idempotente (la misma fila no se publica como dos hechos distintos; el consumidor sigue siendo idempotente).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Api as checkout
+  participant Db as PostgreSQL
+  participant Pub as Publicador outbox
+  participant Log as Log o cola
+  participant Ship as envios
+  rect rgb(214, 228, 240)
+    Note over Api,Db: misma transaccion
+    Api->>Db: begin
+    activate Api
+    Api->>Db: insert order Pagado
+    Api->>Db: insert outbox OrderPaid
+    Api->>Db: commit
+    deactivate Api
+  end
+  rect rgb(232, 238, 244)
+    Note over Pub,Ship: publicacion asincrona
+    Pub->>Db: leer outbox
+    activate Pub
+    Pub->>Log: OrderPaid
+    Pub->>Db: marcar publicado
+    deactivate Pub
+    Log->>Ship: OrderPaid
+    activate Ship
+    deactivate Ship
+  end
+```
+
+En un monolito modular el outbox puede ser una tabla por módulo (`payments.outbox`, `checkout.outbox`). Al extraer el servicio de pagos (Capítulo 4), el patrón **viaja con el servicio**; no lo inventes en el broker.
+
+### Inbox además de outbox
+
+El outbox garantiza que el hecho **salió** si el pedido quedó `Pagado`. El consumidor sigue expuesto a la entrega **al menos una vez**: el broker reentrega si no hubo ack; el publicador puede publicar dos veces si murió después de enviar y antes de marcar la fila; un replay del log (restore, Capítulo 7) reinyecta hechos ya aplicados. El unique `orderId` en `shipments` cubre un caso estrecho. El **inbox** es el patrón general: el consumidor registra “este `eventId` ya lo vi” **en la misma transacción** que el efecto local.
+
+En envíos, la tabla vive en **su** base, no en el broker ni en checkout:
+
+```sql
+CREATE TABLE shipping.inbox (
+  event_id     text PRIMARY KEY,
+  event_type   text NOT NULL,
+  received_at  timestamptz NOT NULL DEFAULT now(),
+  processed_at timestamptz,
+  status       text NOT NULL  -- received | processed | failed
+);
+
+-- Misma transaccion: inbox + manifiesto
+BEGIN;
+INSERT INTO shipping.inbox (event_id, event_type, status)
+VALUES ('evt_7f3a', 'OrderPaid', 'received')
+ON CONFLICT (event_id) DO NOTHING;
+-- si no inserto fila: ya procesado o en curso; ack y salir
+INSERT INTO shipping.shipments (order_id, status)
+VALUES ('8891', 'scheduled')
+ON CONFLICT (order_id) DO NOTHING;
+UPDATE shipping.inbox
+SET status = 'processed', processed_at = now()
+WHERE event_id = 'evt_7f3a';
+COMMIT;
+-- ack al broker DESPUES del commit
+```
+
+La unicidad es por `eventId`. Dos `OrderPaid` distintos del mismo pedido no deberían existir; si el productor reemite con otro `eventId` y la misma `idempotencyKey` de negocio, el unique de `order_id` sigue siendo la red de seguridad. El inbox cubre el duplicado **del mismo hecho** y los efectos sin unique natural (enviar un PDF, incrementar un contador de comisión). El Capítulo 7 reutiliza esta tabla en el proyector de búsqueda: inbox + upsert por versión del dueño.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant checkoutApi as checkout
+  participant outboxTbl as outbox
+  participant publisher as publicador
+  participant broker as broker
+  participant shipping as envios
+  participant inboxShip as inbox envios
+  checkoutApi->>outboxTbl: Pagado + OrderPaid misma tx
+  publisher->>outboxTbl: leer pendientes
+  publisher->>broker: OrderPaid eventId
+  broker->>shipping: entregar al menos una vez
+  shipping->>inboxShip: insert eventId unique
+  alt primera vez
+    shipping->>inboxShip: shipment + processed
+    shipping-->>broker: ack
+  else duplicado
+    shipping-->>broker: ack sin segundo manifiesto
+  end
+```
+
+Ack **después** del commit. Si el proceso muere entre commit y ack, la reentrega encuentra el `eventId` y no crea otro manifiesto. Ack antes del commit pierde el hecho si el proceso muere: el broker cree que envíos terminó y el manifiesto no existe.
+
+**Reprocess frente a DLQ.** No todo fallo va al mismo sitio. Reprocess significa volver a aplicar un hecho **después** de un arreglo, con la misma idempotencia. Vaciar la DLQ al topic sin inbox fabrica manifiestos duplicados.
+
+| Situación | Inbox | Destino | Acción |
+|-----------|-------|---------|--------|
+| Transportista 503 | Queda `received` o se revierte la tx | Reintento / pausa de offset | Reprocess automático con backoff |
+| JSON sin `orderId` | No marcar `processed` | DLQ inmediata | Corregir productor; no reinyectar ciego |
+| Dirección ilegible | `failed` con motivo | DLQ + alerta | Soporte corrige y reprocess desde inbox o DLQ |
+| Duplicado ya `processed` | Conflicto de unique | Ack | Nada |
+| Bug del consumidor ya desplegado | Hechos `processed` con efecto malo | Reprocess **controlado** tras el fix | Compensación o nueva clave de efecto; no borrar inbox a ciegas |
+
+El recorte del Capítulo 4 hace el inbox más necesario. Mientras envíos y checkout compartían proceso, un unique en memoria podía disimular. Tras extraer un servicio, cada dueño tiene su base: el inbox vive en la base del **consumidor**. El proyector de “mis pedidos” y el índice (Capítulo 7) son consumidores más: mismo `eventId`, misma regla.
+
+Retención del inbox: no borres filas al día siguiente. El log puede reentregar o un operador puede hacer replay semanas después. Una ventana habitual es “guardar `eventId` al menos tanto como la retención del topic, más el RPO del restore”. Compactar el inbox antes que el log reabre duplicados. El estado `failed` no es un ack silencioso: o reprocessas o dejas la fila visible para soporte. Un job que marca `processed` sin haber creado el manifiesto miente igual que un outbox marcado sin publicar.
+
+```typescript
+async function onOrderPaid(evt: OrderPaid, db: ShippingDb, broker: Broker) {
+  await db.transaction(async (tx) => {
+    const first = await tx.inbox.tryInsert(evt.eventId, "OrderPaid");
+    if (!first) return; // duplicado: el efecto ya ocurrio o esta cerrado
+    await tx.shipments.insertIfAbsent(evt.data.orderId, "scheduled");
+    await tx.inbox.markProcessed(evt.eventId);
+  });
+  await broker.ack(evt); // solo si el commit termino
+}
+```
+
+Si `insertIfAbsent` y el inbox no comparten transacción, vuelves a la doble escritura, ahora en el consumidor. El patrón es local: una base, un commit, luego ack.
+
+### Saga: orquestación y coreografía
+
+Una **saga** es una secuencia de transacciones locales con **compensaciones**, no un 2PC distribuido. Dos estilos:
+
+| Criterio | Orquestación | Coreografía |
+|:---------|:-------------|:------------|
+| Coordinación | Un proceso `CheckoutSaga` (o checkout) envía comandos | Cada servicio reacciona a eventos |
+| Visibilidad | Un lugar para ver el estado de la saga | Hay que correlacionar trazas |
+| Acoplamiento | El orquestador conoce los pasos | Servicios acoplados a eventos ajenos si el contrato es pobre |
+| Encaje | Checkout: cobro, stock, envío inicial | `OrderPaid` a envíos y comisiones en paralelo |
+
+: Orquestación frente a coreografía {tbl-colwidths="[20,40,40]"}
+
+```{=latex}
+\clearpage
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Orq as CheckoutSaga
+  participant Pay as pagos
+  participant Inv as inventario
+  participant Ship as envios
+  Orq->>Pay: ChargePayment
+  activate Orq
+  activate Pay
+  Pay-->>Orq: PaymentCaptured
+  deactivate Pay
+  Orq->>Inv: CommitReservation
+  activate Inv
+  Inv-->>Orq: StockCommitted
+  deactivate Inv
+  Orq->>Ship: ScheduleShipment
+  activate Ship
+  Note over Orq,Inv: si stock falla: RefundPayment
+  deactivate Ship
+  deactivate Orq
+```
+
+Coreografía pura para el **camino feliz post-pago** (correos, comisiones) reduce el orquestador-dios. Orquestación para el **camino que debe compensar** (cobro + stock) evita que cada servicio conozca la política de reembolso.
+
+### Compensación no es undo mágico
+
+Compensar un cobro es un **reembolso**, otro hecho de negocio, con su idempotencia y su tardanza bancaria. Compensar un envío ya despachado no es un `DELETE`; es una logística inversa. Si no puedes compensar, **no diseñes la saga como si pudieras**: reserva stock **antes** de cobrar, o cobra con captura diferida, según la pasarela. Eso es decisión de dominio, no de broker.
+
+Anti-patrones: saga que cruza diez servicios para un CRUD; compensación que intenta “rollback” de un email ya leído; orquestador que además escribe las tablas de todos (vuelta al monolito, Capítulo 4, con extra de red).
+
+## 6. Circuit Breaker en llamadas remotas (retoma el Capítulo 1)
+
+El Capítulo 1 introdujo el **Circuit Breaker**: cerrado (tráfico normal), abierto (fallo rápido), semiabierto (prueba). En este capítulo el patrón deja de ser dibujo y se vuelve **obligatorio** en todo conector síncrono hacia fuera: pasarela de pago, inventario legacy, API de transportista.
+
+Los eventos **no sustituyen** al breaker. El cobro sigue siendo síncrono respecto al comprador. Si la pasarela está en 500, reintentar en bucle desde checkout tumba el thread pool y, peor, duplica cargos si no hay idempotencia. El breaker **abre**, el usuario recibe un error controlado o una espera, y el on-call de pagos ve la métrica. Los consumidores asíncronos tienen otra palanca: **dejar de consumir** (pausa de offset) o mandar a DLQ; eso no es un breaker, es backpressure.
+
+| Pieza | Qué envuelve el breaker | Qué no |
+|:------|:------------------------|:-------|
+| Checkout → pasarela | Timeout, umbral de fallos, fail-fast | El worker de correo |
+| Checkout → legado | Códigos 5xx, latencia p95 | Caché `stock_snapshots` |
+| Envíos → transportista | Timeouts; semiabierto de madrugada | Append al log interno |
+| Consumidor `OrderPaid` | Opcional hacia su dependencia síncrona | Poll del log (retry/DLQ) |
+
+: Dónde sí y dónde no el Circuit Breaker {tbl-colwidths="[28,40,32]"}
+
+Parámetros que debes escribir en la ADR, no copiar de un tutorial: timeout menor que el del cliente HTTP del comprador; umbral de fallos en una ventana; tiempo en abierto; máximo de pruebas en semiabierto. Combina con **bulkhead**: un pool de conexiones para la pasarela distinto del de catálogo, para que un legado lento no se coma los hilos del listado.
+
+```typescript
+const paymentBreaker = new CircuitBreaker(gateway.charge, {
+  timeoutMs: 2000,
+  failureThreshold: 5,
+  openStateMs: 15000,
+  halfOpenMaxCalls: 1,
+});
+
+async function chargeWithPolicy(cmd: ChargeCommand) {
+  try {
+    return await paymentBreaker.execute(cmd);
+  } catch (err) {
+    if (isOpen(err)) throw new PaymentUnavailable();
+    throw err;
   }
 }
 ```
 
-El [Capítulo 11](capitulo_11.md) retomará modernizar ese legado; aquí el objetivo es **no contagiar** el modelo nuevo.
+Fail-fast no es grosería: es no convertir un incidente de la pasarela en un incidente de **todo** el monolito (Capítulo 4, aislamiento de fallo). El Capítulo 6 hablará de timeouts y reintentos también en APIs de producto; aquí el foco es **dependencias de checkout**.
 
-## 8. Ecosistema de partners: pasarela y vendedores
+## 7. Fallos parciales, reintentos y DLQ
 
-Un marketplace B2C es un **ecosistema**: compradores, operadores, vendedores, pasarela de pago, a veces logística y antifraude. Cada partner es un *stakeholder* con contrato, SLA y amenaza (abuso de API, datos personales, PCI). La vista de contexto C4 del [Capítulo 1](capitulo_01.md) deja de ser un dibujo cuando esos bordes tienen versión, cuotas y *runbooks*.
+El modo de fallo por defecto en distribución no es “todo cae”. Es **una pieza no responde y las demás sí**. Checkout cobró; inventario no confirmó; el correo no salió. El diseño que asume “o todo OK o rollback mundial” miente. Opera el caso parcial.
 
-![Figura 5.1 — Consumidores (SPA, movil, partners) llegan al API Gateway; el dominio (catalogo, checkout, pedidos) se integra con inventario via ACL, pasarela de pago y vendedores.](imagenes/fig05_mapa_apis.svg)
+### Timeouts y reintentos
 
-### Pasarela de pago
+Toda llamada remota tiene timeout. Sin él, tienes un deadlock de hilos. El reintento **sin jitter** sincroniza a todos los workers contra la pasarela recuperada y la vuelve a tumbar. Política mínima:
 
-Nunca guardes números de tarjeta en tu API. El flujo habitual es: el BFF obtiene un *intent* o *token* de la pasarela; el checkout confirma con el identificador; los **webhooks** de la pasarela (`payment.succeeded`, `payment.failed`) son la fuente de verdad asíncrona. El contrato interno (`PaymentGateway` de la sección 1) oculta si el proveedor es uno u otro.
+- Reintenta **errores transitorios** (timeout, 429, 503), no un 400 de esquema.
+- **Backoff** exponencial con jitter.
+- Tope de intentos; después, compensación o DLQ, no un bucle eterno.
+- Reintentar un `POST` de cobro **solo** con idempotency key.
 
-Requisitos de integración típicos: idempotencia, firma de webhooks, *timeouts* cortos en la petición síncrona, y un estado de pedido que tolere “autorizado en pasarela / aún no confirmado en pedidos”. Eso es consistencia eventual entre bounded contexts, no un bug.
+El consumidor de log: si `ScheduleShipment` falla por 503 del transportista, no hagas ack del `OrderPaid`. Reintenta. Si falla por “dirección ilegible”, **no** reintentes mil veces: es un mensaje venenoso.
 
-### API de vendedores
+### Dead letter queue (DLQ)
 
-Los vendedores publican ofertas, actualizan stock propio y reciben pedidos. Productizan esa API:
+Una **DLQ** es el destino de mensajes que superaron reintentos o que no pasan validación. No es una papelera invisible. Es un **inbox de operaciones**: alerta, métrica, herramienta para reinyectar o para compensar a mano.
 
-- Identidad: API keys o OAuth2 con *scopes* (`offers.write`, `orders.read`).
-- Volumen: *rate limiting* de ingesta y ventanas de *batch*.
-- Eventos de salida: webhooks `order.paid`, `order.cancelled`.
-- Sandbox: misma semántica, otros datos.
+| Mensaje | Reintentar | DLQ | Acción humana |
+|---------|------------|-----|----------------|
+| 503 de transportista | Sí, con backoff | Tras N intentos | Ver si el proveedor está caído |
+| JSON sin `orderId` | No | Inmediato | Corregir productor; no reinyectar ciego |
+| Pedido ya reembolsado | No (idempotente: ack) | No | Nada |
+| Dirección que el transportista rechaza | No | Sí | Soporte (el actor del C4) corrige y reinyecta |
 
-Un error frecuente es dejar que cada vendedor grande tenga un **adaptador punto a punto** distinto (“el conector de la cadena X”). Estandariza el contrato público y, si un *enterprise* no puede cumplirlo, aísla la excepción en **su** ACL, no en el núcleo de pedidos.
+Sin alerta, la DLQ es un agujero de consistencia: el comprador pagó y nadie se entera de que envíos no arrancó. Observabilidad (métricas de lag, de tamaño de DLQ, de breaker abierto) es parte del estilo, no un capítulo decorativo posterior.
 
-### Mapa de APIs (artefacto vivo)
+### Degradación explícita
 
-| API | Audiencia | Estilo | Versionado | Integración destacada |
-|-----|-----------|--------|------------|------------------------|
-| Catalog Public | SPA, BFF | REST | `/v1` aditivo | Caché, 429 |
-| BFF Web | SPA | REST o GraphQL | acoplado al front | Agregación |
-| Checkout | BFF, interno | REST + gRPC | interno | Pasarela, ACL stock |
-| Orders | Interno + webhooks | REST + eventos | `/v1` | Vendedores |
-| Vendor API | Partners | REST | `/v1` estricto | Ingesta ofertas |
-| Payments adapter | Interno | REST/SDK | puerto de dominio | Webhooks pasarela |
+Define qué sigue vivo si falla cada dependiente: catálogo sin ranking personalizado; checkout sin correo (el hecho queda en outbox); checkout **sin** pasarela (no vendas a crédito silencioso). Eso son escenarios de calidad del Capítulo 1, medidos. Un dashboard que dice “degradado: mails” es arquitectura; un timeout de 30 s en la SPA no lo es.
 
-Este mapa es el entregable del laboratorio: no es un inventario de microservicios ([Capítulo 3](capitulo_03.md)), es un inventario de **contratos**.
+## 8. Eventos y el espectro de despliegue
+
+Los eventos no exigen microservicios. Un **monolito modular** gana mucho con outbox interno y un worker: desacopla SMTP y informes sin red entre módulos de negocio. Extraer pagos (Capítulo 4) convierte algunas llamadas in-process en comandos síncronos **más** eventos de integración. El error es fingir distribución **dentro** del mismo proceso (RPC interno) o, al revés, extraer servicios y seguir con doble escritura a una cola “a ojo”.
+
+Guía corta:
+
+- Módulos en un proceso: API interna + transacción local; outbox para lo que cruza tiempo (mails, búsqueda).
+- Servicios extraídos: dueño de datos + eventos de integración o API (Capítulo 6) + breaker en lo síncrono + saga donde hay compensación.
+- Legado de inventario: anti-corruption layer; no publiques los eventos **del legado** como si fueran tuyos; traduce a `StockCommitted` propio.
+- Modernizar el maestro de stock o partir el lodazal histórico es Capítulo 14, no una cola nueva.
+
+**ADR-018 sustituida.** El Capítulo 2 dejó el cobro síncrono y el stock “abierto”. Tras las secciones 1 y 5, el registro vigente es: reservar stock **antes** de capturar; `OrderPaid` (outbox) para correo, envío y comisión. La versión del Capítulo 2 no se borra: queda **sustituida**, con el motivo “el invariante no vender de más no admite aplazamiento opaco”. El laboratorio de abajo te pide reescribir esa ADR.
 
 ## Resumen del capítulo
 
-1. Una API es un **contrato** con consumidores, semántica de fallo y pruebas; no un listado de URLs.
-2. **REST**, **GraphQL** y **gRPC** conviven: públicos y caché frente a agregación de BFF frente a RPC interno.
-3. POST de pedido y pago exigen **idempotencia**; los errores de negocio son parte del contrato.
-4. Versionar es política de **compatibilidad** y deprecación, no solo `/v2`.
-5. El **API Gateway** aplica TLS, identidad, cuotas y enrutado; el **BFF** adapta a un canal.
-6. **Punto a punto** encaja en pocos enlaces síncronos; el **hub** de eventos desacopla muchos consumidores.
-7. Los **webhooks** hablan con sistemas ajenos; no sustituyen el bus interno del [Capítulo 4](capitulo_04.md).
-8. La **ACL** traduce el inventario legacy y evita que SAP/ERP dicte el lenguaje del marketplace.
-9. Pasarela y vendedores son **productos de integración**: *scopes*, firmas, sandbox y SLAs.
-10. El mapa de APIs conecta vistas C4 ([Capítulo 1](capitulo_01.md)) con operación y seguridad ([Capítulo 9](capitulo_09.md)).
+1. Síncrono y asíncrono se eligen por **respuesta al usuario**, **acoplamiento temporal** e invariantes; no por catálogo de tecnología.
+2. **Comando, evento de dominio, evento de integración y notificación** no son sinónimos; el payload estable es un contrato (Capítulo 6), versionado de forma **aditiva**: campo opcional sí, rename sin dual-write no, consumidor que ignora unknown.
+3. **Pub/sub** sirve al fan-out con poca retención; el **log** sirve al replay y a varios consumidores de la misma historia.
+4. Event sourcing es persistencia opcional; se puede ser orientado a eventos con CRUD y outbox.
+5. CAP y PACELC se traducen a políticas de checkout, caché de catálogo y “qué hacemos si el legado no responde”.
+6. La entrega es **al menos una vez**: idempotencia por clave, unicidad en consumidores, orden por clave no global.
+7. El **outbox** elimina la doble escritura del productor; el **inbox** (unicidad por `eventId`) cierra el duplicado en el consumidor. Reprocess y DLQ no son el mismo destino. La **saga** coordina transacciones locales con **compensaciones** de negocio, no con undo mágico.
+8. El **Circuit Breaker** del Capítulo 1 envuelve llamadas síncronas a pasarela y legado; los consumidores usan retry, pausa y DLQ.
+9. El fallo **parcial** es el caso normal: timeouts, backoff con jitter, DLQ con alerta, degradación explícita.
+10. Los eventos complementan el espectro del Capítulo 4; no sustituyen dueños de datos ni un plan de modernización (Capítulo 14).
 
 ## Preguntas de repaso
 
-1. ¿Qué cinco preguntas debería responder un contrato de API antes de publicar el primer *endpoint*?
-2. ¿Por qué un GET `/createOrder` es un olor de diseño en REST? Propón el recurso equivalente.
-3. Compara REST y GraphQL para la home de la SPA: ¿qué ganas y qué pierdes en caché y autorización?
-4. ¿Cuándo expondrías gRPC a un vendedor externo y cuándo no?
-5. Pon un ejemplo de cambio **compatible** y uno **incompatible** sobre `GET /v1/products/{id}`.
-6. ¿Qué responsabilidades pondrías en el API Gateway y cuáles dejarías fuera a propósito?
-7. ¿En qué se diferencia un BFF web de “una API más” del catálogo?
-8. Un partner reintenta `POST /v1/orders` tres veces. ¿Qué debe garantizar el contrato?
-9. Explica con un ejemplo del inventario legacy qué traduce una ACL y qué no debe absorber.
-10. ¿Por qué el webhook `payment.succeeded` no debería actualizar la SPA en la misma petición HTTP del checkout?
+1. El comprador debe ver “pagado” o “rechazado” antes de cerrar la pantalla. ¿Qué parte del flujo no meterías en una cola y por qué?
+2. Diferencia un **comando** `ChargePayment` de un **evento** `PaymentCaptured`. ¿Quién debería ser el único consumidor del comando?
+3. ¿Cuándo elegirías un log con offset frente a un pub/sub para `OrderPaid`?
+4. En partición con el inventario legado, tu ADR dice “no vender”. ¿Qué vértice de CAP estás priorizando y qué ves en la UI?
+5. ¿Por qué PACELC importa en el listado de catálogo aunque la red esté sana?
+6. Un timeout tras `gateway.charge` no te deja claro si el cobro existió. ¿Qué diseño evita el doble cargo al reintentar?
+7. Dibuja (en prosa o mermaid) el outbox de checkout al marcar `Pagado`. ¿Qué dos escrituras van en la misma transacción?
+8. Compensar un envío ya despachado no es un rollback. ¿Qué implica eso para el orden cobro/stock/envío en la saga?
+9. Nombra los tres estados del Circuit Breaker y un parámetro que documentarías para la pasarela.
+10. Un mensaje en DLQ por JSON inválido y otro por 503 del transportista. ¿Cuál reinyectas y con qué precaución?
+11. `OrderPaid` v1.1 añade `promisedShipBy`. ¿Qué debe hacer el consumidor de envíos v1 y qué cambio **no** sería compatible?
+12. El publicador de outbox envió `evt_7f3a` y murió antes de marcar la fila. El broker reentrega. ¿Qué hace el inbox de envíos y cuándo haces ack?
 
-## Laboratorio práctico: mapa de APIs e integración del marketplace B2C
+## Laboratorio práctico: checkout del marketplace por eventos
 
-**Objetivo**: describir los contratos del marketplace (el de este cuaderno o uno equivalente) y decidir topología de integración, incluyendo la ACL hacia inventario y al menos un partner.
+**Objetivo:** diseñar el flujo de **confirmar pedido** del marketplace B2C (comprador, pasarela, inventario legacy, envío, correo) combinando síncrono, outbox, saga y DLQ, sobre los módulos o servicios que decidiste en el Capítulo 4.
 
 ### Pasos
 
-1. **Inventario de consumidores**  
-   Lista SPA, app móvil, equipo interno, pasarela y al menos un vendedor. Para cada uno, anota canal (síncrono HTTP vs webhook vs evento).
+1. **Separar el camino del comprador**  
+   Lista qué debe ser síncrono en la petición HTTP (`placeOrder`) y qué puede ser evento posterior. Incluye cobro, reserva de stock, correo, comisión de vendedor y alta de envío.
 
-2. **Mapa de APIs**  
-   Completa una tabla como la de la sección 8 (nombre, audiencia, estilo, versión, autenticación aproximada). Marca cuáles son públicas.
+2. **Contratos y versionado**  
+   Redacta 2–3 eventos de integración (`OrderPaid`, `StockCommitted` o `ShipmentScheduled`) en YAML: campos mínimos, `eventId`, `idempotencyKey` o clave natural, versión. Nada de filas SQL internas. Añade un v1.1 **aditivo** (un campo opcional) y una frase: el consumidor v1 ignora unknown. Un rename exige expand/contract.
 
-3. **Gateway y BFF**  
-   Decide si hay un gateway único y cuántos BFF. Escribe tres reglas de *rate limiting* (catálogo público, checkout, ingesta de partner).
+3. **Saga**  
+   Elige orquestación o coreografía (o híbrido: orquestar cobro+stock, coreografiar correo y comisión). Escribe las **compensaciones** reales (reembolso, cancelación de reserva). Si una compensación no existe (paquete ya en camión), cambia el orden de los pasos.
 
-4. **ACL de inventario**  
-   Dibuja checkout/catálogo → ACL → legacy. Nombra tres campos que se traducen y uno que **no** debe filtrarse al dominio.
+4. **Outbox, inbox y consumidores**  
+   Dibuja quién escribe el outbox, quién publica, quién consume. Marca idempotencia en cada consumidor (unique `orderId` en envíos, etc.). Incluye la tabla **inbox** de al menos un consumidor, unicidad por `eventId`, y cuándo el fallo va a reprocess y cuándo a DLQ. El mermaid puede ser outbox → broker → inbox.
 
-5. **Mini-ADR de integración**  
-   Elige un flujo (pago o “pedido pagado al vendedor”): punto a punto, hub o webhook. Usa los cinco campos del [Capítulo 1](capitulo_01.md). Incluye una alternativa descartada.
+5. **Fallos**  
+   Tabla de cuatro filas: pasarela 503, legado lento, SMTP caído, JSON mal formado. Para cada una: breaker / retry / DLQ / mensaje al comprador. Incluye un Circuit Breaker hacia la pasarela con timeout explícito.
 
-6. **Contract test**  
-   Elige **un** contrato (Orders API, `OrderPaid` o el webhook del paso 5). Escribe 4–6 aserciones que el CI debería fallar si el productor o el consumidor se desvían: campo obligatorio, tipo, código de error de negocio, idempotencia. No hace falta una herramienta concreta (Pact, Schemathesis, JSON Schema): basta el esquema y las aserciones.
+6. **Mini-ADR**  
+   Una decisión: “reserva de stock antes de captura” o “captura y compensación si no hay stock”, con alternativa descartada y efecto en CAP/PACELC.
 
 ### Criterios de autoevaluación
 
-- [ ] Ningún contrato público comparte el modelo interno del ERP.
-- [ ] Hay al menos una clave de idempotencia en un POST de efecto de negocio.
-- [ ] El gateway no calcula precios ni stock.
-- [ ] Los webhooks de partner tienen identificador de evento y estrategia ante duplicados.
-- [ ] La mini-ADR nombra un trade-off (latencia percibida vs acoplamiento, o similar).
-- [ ] El contract test nombra productor, consumidor y al menos un fallo incompatible.
+- [ ] El comprador no espera el SMTP ni el transportista en la petición de pago.
+- [ ] No hay doble escritura pedido/evento: hay outbox o una transacción equivalente descrita.
+- [ ] Cada consumidor declara clave de idempotencia o unicidad.
+- [ ] Hay inbox (o unique equivalente) con `eventId` y ack después del commit.
+- [ ] El YAML de integración no es el agregado `Order` entero; v1.1 es aditivo.
+- [ ] Las compensaciones son hechos de negocio, no “undo” de un email.
+- [ ] La tabla de fallos distingue error transitorio, venenoso y degradación visible.
+- [ ] El inventario legacy sigue siendo maestro; no has inventado un event store del legado.
+- [ ] El recorte del Capítulo 4, si extrae un servicio, se lleva outbox e inbox con el dueño.
 
-Entrega sugerida: `imagenes/lab05-mapa-apis.md` con la tabla, un diagrama Mermaid (puedes partir de la figura 5.1) y la mini-ADR.
+Entrega sugerida: `imagenes/lab05-checkout-eventos.md` con YAML v1 y v1.1, mermaid de saga o de outbox→inbox, y la ADR.
 
-### Ejemplo trabajado (referencia)
+### Ejemplo A — Marketplace B2C (referencia)
 
-**Consumidores**: comprador (SPA), vendedor (API + webhook), pasarela (SDK + webhook), ERP de stock (SOAP detrás de ACL).
+**Síncrono en `placeOrder`:** validar carrito (módulo catálogo, in-process o API), **reservar** en el adaptador de inventario, **cobrar** en pasarela con breaker (timeout 2 s) e idempotency key `order_{id}_charge`, persistir `orders` + outbox `OrderPaid` en una transacción. Respuesta al comprador: pagado o error.
 
-**Contratos**: `Catalog Public` REST `/v1`; `BFF Web` GraphQL; `Checkout` REST síncrono a pasarela; `Vendor API` REST `/v1`; eventos internos `order.paid` hacia notificaciones ([Capítulo 4](capitulo_04.md)).
+**Asíncrono:** consumidor de notificaciones (correo), consumidor de envíos (`ScheduleShipment`), consumidor de comisiones. Log o cola durable según cuántos consumidores deban hacer replay.
 
-**Rate limiting**: 120 GET/min por IP en catálogo; 10 POST/s por usuario en checkout; 5 000 PUT/h por API key en ofertas.
+**Saga (orquestación corta):** si el cobro OK y luego `commitReservation` falla, comando `RefundPayment` (compensación) y estado `ReembolsoPendiente`. No se programa envío. Correo de “no pudimos completar” sale del outbox, no del request.
 
-**ACL**: `offerId` mapea a material SAP; `availableForSale` proyectado desde tres estados de almacén; no se expone el centro logístico interno en la SPA.
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Comprador
+  participant Ch as checkout
+  participant Inv as inventoryAdapter
+  participant Pay as pagos
+  participant Ob as outbox
+  participant Ship as envios
+  C->>Ch: placeOrder
+  activate Ch
+  Ch->>Inv: reserve
+  activate Inv
+  Inv-->>Ch: OK
+  deactivate Inv
+  Ch->>Pay: charge con breaker
+  activate Pay
+  Pay-->>Ch: captured
+  deactivate Pay
+  Ch->>Ob: order Pagado + OrderPaid
+  Ch-->>C: 200 pagado
+  deactivate Ch
+  Ob->>Ship: OrderPaid
+  activate Ship
+  Ship->>Ship: insert shipment unique orderId
+  deactivate Ship
+```
 
-**Mini-ADR**: *Contexto*: el vendedor necesita saber el pedido pagado en menos de un minuto. *Decisión*: webhook `order.paid` firmado, reintentos 3 veces, idempotencia por `eventId`. *Alternativa descartada*: el vendedor hace *polling* cada 5 s (tumba Orders API). *Consecuencias*: eventual consistency; hay que operar DLQ de webhooks. *Estado*: aceptada.
+**Fallos:** pasarela 503 → breaker abre, 503 controlado al comprador, sin pedido pagado. SMTP caído → outbox reintenta, comprador ya vio 200. JSON sin `orderId` → DLQ inmediata y alerta. Legado lento → timeout del adaptador, no se cobra.
 
-**Contract test (extracto):** productor = Orders; consumidor = worker de webhooks al vendedor. Falla el build si `eventId` o `orderId` faltan, si `amount.currency` no es ISO-4217, o si un segundo POST con la misma `Idempotency-Key` no es 200 con el mismo cuerpo.
+**Mini-ADR (ADR-018 sustituida):** se reserva stock **antes** de capturar (alternativa descartada: cobro síncrono y reserva asíncrona con compensación, que era la hipótesis provisional del Capítulo 2). Se prioriza consistencia de inventario frente a disponibilidad de checkout cuando el legado no responde. Estado: **aceptada**; la ADR-018 del Capítulo 2 queda en el registro como sustituida, no borrada.
+
+**Versionado e inbox (extracto):** `OrderPaid` v1 lleva `orderId`, `amount`, `sellerIds`. v1.1 añade `promisedShipBy` opcional. Envíos v1 ignora el campo. Inbox `shipping.inbox` con PK `event_id`; unique `order_id` en `shipments`. Ack después del commit. 503 del transportista: reprocess con backoff, inbox en `received`. JSON sin `orderId`: DLQ inmediata. Tras el recorte de pagos (Capítulo 4), `payments.outbox` viaja con el servicio; el proyector de “mis pedidos” (Capítulo 7) consume el mismo hecho con su propio inbox. Replay del log tras un restore no duplica manifiestos porque el inbox sigue ahí.
+
+### Ejemplo B — Ticketing y conciertos (reserva, pago, PDF)
+
+El dominio cambia; los artefactos no. Una plataforma de entradas vende un **asiento** numerado, cobra y envía un **PDF** con el código de acceso. El invariante es “un asiento, un titular pagado”, no “no vender de más” de un SKU de catálogo.
+
+**Síncrono en `confirmSeat`:** retener el asiento (`hold` con caducidad corta), cobrar en pasarela con breaker e `idempotencyKey` `ticket_{id}_charge`, persistir `tickets` en `Paid` + outbox `TicketPaid`. El comprador ve pagado o error. El PDF **no** se genera en esa petición: un SMTP o un renderer lento no deshace el cobro.
+
+**Asíncrono:** consumidor de PDF (object storage + correo), consumidor de control de acceso (lista de códigos válidos), consumidor de liquidación al promotor. Log si los tres deben hacer replay.
+
+```yaml
+# TicketPaid v1
+type: TicketPaid
+version: 1
+eventId: "evt_t_991"
+occurredAt: "2026-12-01T19:00:02Z"
+idempotencyKey: "ticket_441_paid"
+data:
+  ticketId: "441"
+  eventIdShow: "show_88"
+  seatId: "A-12"
+  buyerId: "b-3"
+  amount:
+    cents: 7900
+    currency: "EUR"
+```
+
+```yaml
+# TicketPaid v1.1 — aditivo
+type: TicketPaid
+version: 1.1
+eventId: "evt_t_991"
+occurredAt: "2026-12-01T19:00:02Z"
+idempotencyKey: "ticket_441_paid"
+data:
+  ticketId: "441"
+  eventIdShow: "show_88"
+  seatId: "A-12"
+  buyerId: "b-3"
+  amount:
+    cents: 7900
+    currency: "EUR"
+  doorOpensAt: "2026-12-01T20:30:00Z"  # opcional; PDF v1 lo ignora
+```
+
+**Inbox del worker de PDF:** PK `event_id`. El efecto no tiene unique natural tan claro como un manifiesto: el mismo `TicketPaid` dos veces no puede generar dos PDF distintos ni dos correos. Unique `ticket_id` en `ticket_pdfs` más inbox. Si el renderer falla por 503, reprocess con backoff. Si el `seatId` no existe, DLQ y alerta: reintentar no crea el asiento.
+
+**Saga corta:** si el cobro OK y el `hold` caducó, compensación `RefundPayment` y liberar el asiento. El PDF no se emite. Un PDF ya descargado no se “undelete”: se invalida el código y se emite otro hecho `TicketRevoked`.
+
+**Mini-ADR:** *Contexto:* cresta de apertura; el PDF tarda 2–8 s. *Decisión:* hold + cobro síncronos; `TicketPaid` por outbox; PDF e acceso por inbox. *Alternativa descartada:* generar el PDF en `confirmSeat` (p95 del clic inaceptable). *Consecuencias:* el comprador ve “entrada en camino”; hay que operar lag del worker. *Estado:* aceptada.
+
+### Ejemplo C — Anti-ejemplo: el agregado Order como evento y doble escritura a ojo
+
+**Qué no entregar:** un “evento” cuyo payload es la fila `orders` más `order_lines` más el JSON de checkout; `kafkaTemplate.send` justo después del `UPDATE` sin outbox; consumidores que hacen `INSERT` de manifiesto sin inbox ni unique; un rename de `amount` a `grandTotal` el mismo viernes; DLQ que se reinyecta entera “porque ya está Kafka”.
+
+```yaml
+# Anti-contrato: el agregado entero
+type: Order
+# sin version, sin eventId
+id: "8891"
+status: PAID
+buyer: { id: "b-17", email: "...", addresses: [ ... ] }
+lines: [ { listingId: "...", warehouseBin: "SAP-99", internalMargin: 0.18 } ]
+paymentAttempts: [ ... ]
+```
+
+**Por qué falla:** cada ALTER de checkout rompe envíos, comisiones y el proyector (Capítulo 7). El margen interno y el bin de almacén se filtran. Si el proceso muere entre el `UPDATE` y el `send`, hay pedido pagado sin hecho, o hecho sin pedido. Dos entregas = dos manifiestos. El recorte del Capítulo 4, si llega, extrae un servicio que ya publicó su modelo interno al mundo.
+
+**Cómo corregirlo:**
+
+1. Payload mínimo `OrderPaid` v1 con `eventId` e `idempotencyKey`.
+2. Outbox en la misma transacción que `Pagado`.
+3. Inbox en cada consumidor; unique de negocio donde exista.
+4. v1.1 solo con campos opcionales; rename con expand/contract.
+5. DLQ con alerta; reprocess idempotente, no un dump al topic.
+6. El agregado `Order` se queda en checkout; el lenguaje publicado es el evento.
+
+Si el entregable cabe en “publicamos el pedido a Kafka”, el laboratorio no está hecho.
 
 ## Glosario
 
 | Término | Definición breve |
 |---------|------------------|
-| **ACL (anti-corruption layer)** | Adaptador que traduce un modelo legado o externo para no contaminar el dominio. |
-| **API Gateway** | Componente de borde que aplica TLS, identidad, enrutado y cuotas. |
-| **BFF** | Backend for Frontend: API ajustada a un canal (web, móvil, partner). |
-| **Contrato de API** | Acuerdo sobre operaciones, datos, errores y semántica temporal entre consumidor y proveedor. |
-| **Contract test** | Prueba que verifica que proveedor y consumidor respetan el mismo esquema. |
-| **Compatibilidad hacia atrás** | Capacidad de evolucionar el contrato sin romper clientes existentes. |
-| **Deprecación** | Periodo anunciado en el que una versión o campo sigue vivo pero no se recomienda. |
-| **gRPC** | RPC binario sobre HTTP/2 con Protocol Buffers. |
-| **GraphQL** | Lenguaje de consulta sobre un esquema de tipos, típico en agregación de BFF. |
-| **Hub de integración** | Topología donde productores y consumidores se desacoplan vía broker o bus. |
-| **Idempotencia** | Repetir la misma operación no cambia el resultado de negocio. |
-| **OpenAPI** | Especificación descriptiva de APIs HTTP (rutas, esquemas, respuestas). |
-| **Punto a punto** | Integración directa entre dos sistemas, habitualmente HTTP síncrono. |
-| **Rate limiting** | Límite de ritmo de peticiones por clave (usuario, IP, API key). |
-| **REST** | Estilo de API basado en recursos, verbos HTTP y semántica de caché. |
-| **Scope** | Permiso acotado en un *token* o API key (`orders.read`). |
-| **Webhook** | Callback HTTP hacia un consumidor externo cuando ocurre un evento. |
-| **Versionado por URL** | Política que expone `/v1`, `/v2` como contratos mayores distintos. |
-| **Pasarela de pago** | Partner que tokeniza y cobra; el marketplace no almacena tarjetas. |
-| **Idempotency-Key** | Cabecera que identifica una mutación para *replay* seguro. |
+| **Ack** | Confirmación del consumidor al broker de que el mensaje se procesó (o se persistió para procesar). |
+| **Backoff** | Espera creciente entre reintentos; con jitter evita tormentas. |
+| **Bulkhead** | Aislar pools de recursos para que un dependiente lento no contamine otros. |
+| **CAP** | En partición, dilema consistencia vs disponibilidad en un almacén de datos. |
+| **Circuit Breaker** | Deja de llamar a un dependiente enfermo; fail-fast y prueba en semiabierto. |
+| **Comando** | Mensaje con destinatario e intención de hacer un cambio. |
+| **Compensación** | Transacción de negocio que revierte el efecto de un paso previo de la saga. |
+| **Coreografía** | Saga donde cada servicio reacciona a eventos, sin director central. |
+| **DLQ** | Cola de mensajes que agotaron reintentos o no son reintentables. |
+| **Compatibilidad aditiva** | Evolución del evento que añade campos opcionales sin romper consumidores viejos. |
+| **Evento de integración** | Hecho estable y versionado para otros contextos. |
+| **Idempotencia** | N aplicaciones dejan el mismo estado que una. |
+| **Inbox** | Tabla del consumidor que registra `eventId` procesados en la misma transacción que el efecto. |
+| **Log de eventos** | Secuencia append-only con offset por consumidor y replay. |
+| **Offset** | Posición de un consumidor en el log. |
+| **Orquestación** | Saga con un coordinador que envía comandos y espera respuestas. |
+| **Outbox** | Tabla transaccional de eventos a publicar; evita doble escritura. |
+| **PACELC** | Extiende CAP: sin partición, dilema latencia vs consistencia. |
+| **Pub/sub** | Fan-out de mensajes a suscriptores; retención típicamente corta. |
+| **Reprocess** | Volver a aplicar un hecho tras un arreglo, con la misma idempotencia del inbox. |
+| **Replay** | Volver a leer eventos desde un punto para reconstruir o recuperar. |
+| **Unknown (campo)** | Propiedad nueva que el consumidor viejo ignora en lugar de fallar. |
+| **Saga** | Secuencia de transacciones locales con compensaciones, sin 2PC. |
+| **Staleness** | Desfase aceptado de una lectura (caché, proyección, réplica). |
 
 ## Lecturas recomendadas
 
-- James Higginbotham — *Principles of Web API Design* (contratos, recursos y evolución).
-- Gregor Hohpe, Bobby Woolf — *Enterprise Integration Patterns* (punto a punto, hub, mensajería).
-- Eric Evans — *Domain-Driven Design* (anti-corruption layer y lenguajes acotados).
-- OpenAPI Initiative — [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (contratos HTTP).
-- GraphQL Foundation — [GraphQL](https://graphql.org/learn/) (esquema, consultas y costes).
-- gRPC Authors — [gRPC Documentation](https://grpc.io/docs/) (contratos `.proto` y compatibilidad).
+- Martin Kleppmann — *Designing Data-Intensive Applications* (logs, replicación, consistencia en lenguaje de sistemas).
+- Gregor Hohpe, Bobby Woolf — *Enterprise Integration Patterns* (mensajería, pub/sub, comandos, correlación).
+- Chris Richardson — *Microservices Patterns* (outbox, saga, dual write; encaje con el recorte del Capítulo 4).
+- Michael T. Nygard — *Release It!* (Circuit Breaker, timeouts, estabilidad en producción).
+- Vaughn Vernon — *Implementing Domain-Driven Design* (eventos de dominio frente a integración; contextos).
+- Pat Helland — “Life beyond Distributed Transactions” (por qué no hay 2PC de negocio y qué queda: sagas y hechos).
 
-**Anterior:** [Capítulo 4](capitulo_04.md) — Arquitecturas orientadas a eventos y sistemas distribuidos
+**Anterior:** [Capítulo 4](capitulo_04.md) — Monolito, monolito modular y microservicios
 
-**Siguiente:** [Capítulo 6](capitulo_06.md) — Arquitectura cloud-native, contenedores y orquestación
+**Siguiente:** [Capítulo 6](capitulo_06.md) — APIs, integración y ecosistemas

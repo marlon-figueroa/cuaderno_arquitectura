@@ -1,398 +1,804 @@
 ---
 chapter: 7
-part: cloud_y_operaciones
+part: datos_y_plataforma
 status: complete
 ---
 
-# Cap. 7: Serverless, edge y plataformas para desarrolladores
+# Cap. 7: Arquitectura de datos, persistencia y consistencia
 
 ## Objetivos de aprendizaje
 
 Al terminar este capítulo deberías poder:
 
-- Distinguir **FaaS**, **BaaS**, contenedores y ejecución en el **borde**, y explicar qué responsabilidad asume el proveedor en cada modelo.
-- Razonar sobre **cold start**, límites de tiempo/memoria/concurrencia y **coste por invocación** con números del marketplace, no con eslóganes.
-- Diseñar un camino de petición que combine CDN, funciones en el borde y lógica de región, y nombrar el trade-off de consistencia que introduce.
-- Describir una **plataforma interna para desarrolladores (IDP)**: golden paths, self-service y gobierno, sin convertirla en un portal decorativo.
-- Decidir con criterios explícitos cuándo una capacidad del marketplace B2C encaja en serverless y cuándo debe vivir en un contenedor (continuidad del Capítulo 6).
-- Redactar una mini decisión arquitectónica que fije runtime, límites operativos y métricas de coste.
+- Tratar los **datos** como decisión arquitectónica ligada a atributos de calidad del [Capítulo 1](capitulo_01.md), no como un detalle de ORM.
+- Asignar un **dueño de escritura** (*single writer*) a cada almacén del marketplace y aplicar la prohibición de dos escritores del [Capítulo 4](capitulo_04.md).
+- Distinguir **modelo por contexto** y **modelo canónico**, y explicar por qué un esquema único `Product` miente.
+- Diseñar **migraciones compatibles** (*expand/contract*) que no rompan lectores en vuelo.
+- Separar **caché**, **índice de búsqueda** y **sistema de registro**, con TTL y frescura explícitos (ADR-012).
+- Definir **réplicas**, **backups**, RPO/RTO ligeros y un **ensayo de restore**; dibujar el mapa de datos y las unidades que se restauran juntas.
 
-## 1. De la máquina al evento: qué es serverless
+## 1. Datos como decisión arquitectónica
 
-El Capítulo 6 dejó el sistema en **contenedores orquestados**: unidades desplegables con CPU, memoria y red que el equipo sigue dimensionando. **Serverless** no elimina servidores; cambia **quién los opera** y **cuándo se paga**. El proveedor provisiona, parchea, escala y retira capacidad. El equipo declara un *handler*, un evento y unos límites. La unidad económica deja de ser “una VM encendida 24/7” y pasa a ser “una invocación que duró 180 ms con 512 MB”.
+Un ORM mapea clases a filas. Eso es implementación. La arquitectura de datos responde otras preguntas: **quién escribe**, **qué se puede leer con retraso**, **qué se restaura junto**, **qué se reconstruye** y **qué no es nuestro**. En el marketplace B2C del [Capítulo 1](capitulo_01.md) esas preguntas ya estaban implícitas: el inventario legacy es maestro de existencias; el catálogo sirve listados con latencia baja; el checkout no puede inventar un “pagado”. El [Capítulo 6](capitulo_06.md) dejó los **contratos** entre piezas. Este capítulo deja los **almacenes** detrás de esos contratos.
 
-Esa frase es atractiva y peligrosa. Atractiva porque el marketplace B2C tiene picos (rebajas, un influencer, un fallo de stock viral) y valles (madrugada entre semana). Peligrosa porque “no hay servidor” no significa “no hay arquitectura”: hay contratos de evento, timeouts, idempotencia, identidad, observabilidad y un techo de concurrencia que, si se ignora, se convierte en una denegación de servicio autoinfligida.
+Si eliges PostgreSQL “porque el equipo lo conoce” y luego dejas que catálogo, checkout y un job de informes escriban la misma tabla `items`, el ORM no te salvará. El coste aparece en incidentes: precio distinto en la ficha y en el cobro, stock negativo, restore que deja pedidos sin intento de pago. Esas son decisiones caras de revertir. Encajan en el mismo cajón que el estilo de despliegue del [Capítulo 4](capitulo_04.md) y el outbox del [Capítulo 5](capitulo_05.md).
 
-### Tres lecturas del término
+### Relación con atributos de calidad
 
-En la práctica profesional, “serverless” se usa para tres cosas distintas. Conviene nombrarlas por separado:
+Los atributos del Capítulo 1 no se “cumplen en la base”. Se cumplen con **tácticas de datos** concretas:
 
-| Modelo | Qué compras | Quién escribe la lógica | Ejemplo en el marketplace |
-|--------|-------------|-------------------------|---------------------------|
-| **FaaS** (*Function as a Service*) | Ejecución de una función por evento | El equipo, en un runtime acotado | Webhook de la pasarela de pago; miniatura de imagen al publicar un SKU |
-| **BaaS** (*Backend as a Service*) | APIs gestionadas (auth, archivos, notificaciones, a veces datos) | El equipo orquesta; el proveedor implementa el servicio | Login social del comprador; almacenamiento de fotos de producto |
-| **CaaS / contenedor bajo demanda** | Contenedor que escala a cero y se factura por uso | El equipo empaqueta la app completa | Worker de conciliación de envíos que duerme fuera de horario |
+| Atributo | Pregunta de datos | Táctica en el marketplace |
+|----------|-------------------|---------------------------|
+| Disponibilidad | ¿Qué sigue vivo si cae el primario? | Réplica de lectura para listados; checkout espera al primario |
+| Rendimiento | ¿Qué lectura tolera 60 s de retraso? | Redis de listados (ADR-012); cobro lee el registro |
+| Consistencia | ¿Qué invariante no admite dos verdades? | Un escritor en `orders` y `payment_attempts` |
+| Mantenibilidad | ¿Puedo cambiar una columna sin parar la tienda? | Expand/contract y lectores tolerantes |
+| Recuperabilidad | ¿Cuánto dato y cuánto tiempo puedo perder? | RPO/RTO por almacén, ensayo de restore |
+| Seguridad | ¿Qué copia extra existe (backup, índice, caché)? | Inventario de stores; retención y acceso (Cap. 12) |
 
-FaaS y BaaS suelen ir juntos. Un checkout puede autenticar con un BaaS de identidad, ejecutar una función que reserva stock y dejar el motor de precios en un servicio contenedorizado. La arquitectura no es “todo Lambda” ni “todo Kubernetes”: es un **espectro de ejecución** con tres zonas de latencia y de estado.
+Un escenario de calidad se escribe igual que en el Capítulo 1, con el almacén nombrado. Ejemplo: *fuente* = comprador en rebajas; *estímulo* = 5 000 búsquedas concurrentes; *artefacto* = listado de catálogo; *entorno* = pico 11.11; *respuesta* = p95 menor que 400 ms con precio de hasta 60 s de antigüedad; *medida* = histograma de latencia y edad máxima de la clave Redis. El mismo comprador, al pulsar “Pagar”, cambia de escenario: el artefacto es `orders` + pasarela; el retraso aceptable es **cero** respecto al precio cobrado.
 
-![Figura 7.1 — Tres zonas de cómputo para una petición del marketplace: borde (CDN y funciones), región (FaaS y contenedores) y origen de datos.](imagenes/fig07_espectro_ejecucion.svg)
+### Persistencia no es “la base de datos”
 
-### Responsabilidad y relación con estilos anteriores
+El marketplace usa varios **stores**, cada uno con un rol:
 
-En FaaS el equipo parchea el **código, las dependencias del *handler* y los eventos**; el proveedor, el runtime y el *control plane*. Una clave de pasarela en texto plano sigue siendo un incidente. Lo que cambia es el **coste de no hacer nada**: el contenedor ocioso cobra réplicas; la función ociosa, en el modelo puro, cobra cero. Por eso serverless encaja en trabajo *spiky* y, a carga alta y estable, el contenedor suele ganar en euros y en control.
+| Store | Rol | ¿Sistema de registro? |
+|-------|-----|------------------------|
+| PostgreSQL de catálogo (`listings`) | Ofertas publicadas, precio de lista, visibilidad | Sí, para el anuncio |
+| PostgreSQL de pedidos (`orders`) | Ciclo de vida del pedido | Sí, para el pedido |
+| PostgreSQL de pagos (`payment_attempts`) | Intentos, idempotencia, resultado de pasarela | Sí, para el cobro interno |
+| `stock_snapshots` | Copia local de disponibilidad | No: caché del ERP |
+| Redis de listados | Lectura caliente | No |
+| Índice de búsqueda | Consulta por texto y facetas | No: proyección |
+| ERP de inventario | Existencias y reservas | Sí, externo (Cap. 1 y 14) |
+| Object storage de medios | Imágenes de anuncio | Sí, para el binario; el `listing_id` vive en catálogo |
 
-Serverless no rivaliza con microservicios ni con eventos: es un **modelo de despliegue y de facturación**. El Capítulo 3 fijó límites de servicio; el 4, productores y consumidores; el 5, APIs. Aquí la pregunta es si ese límite se materializa como función, contenedor o lógica en un punto de presencia.
+Llamar “la base del marketplace” a un único dump nocturno borra esas distinciones. El laboratorio de este capítulo te pide el inventario explícito.
 
-## 2. FaaS y BaaS: invocación, cold start, límites y coste
+### Lo que este capítulo cubre y lo que deja fuera
 
-Una función FaaS es un proceso efímero con un contrato estrecho: un evento entra, un resultado sale (o se encola), el runtime se reutiliza o se destruye. El equipo no elige el host; elige **memoria, timeout, concurrencia, desencadenador y permisos**.
+Cubre dueños, esquemas por contexto, migraciones, caché, búsqueda, réplicas, backups, proyecciones y el mapa de datos. El [Capítulo 5](capitulo_05.md) ya explicó outbox, sagas y PACELC en el mostrador; aquí profundizas **dónde se escribe** y **cómo se lee después**. El [Capítulo 8](capitulo_08.md) decidirá si PostgreSQL es un volumen persistente en el clúster o una base gestionada. El [Capítulo 10](capitulo_10.md) medirá latencia y coste; aquí solo fijas **TTL y frescura**. El [Capítulo 14](capitulo_14.md) trata el legado maestro; aquí lo dibujas como store externo que **no** restauras desde el marketplace.
 
-### Ciclo de vida de una invocación
+El orden de las preguntas es fijo: primero el atributo, luego quién escribe, luego dónde vive el registro, luego qué copias aceptas, luego qué reconstruyes si el disco desaparece.
 
-```mermaid
-stateDiagram-v2
-  direction LR
-  [*] --> Frio
-  Frio --> Init: llega evento
-  Init --> Caliente: runtime listo
-  Caliente --> Caliente: invocaciones seguidas
-  Caliente --> Frio: inactividad
-```
+### El ORM como adaptador, no como dueño
 
-1. **Frío**: no hay proceso. El proveedor reserva un *sandbox*, descarga el artefacto, arranca el runtime (Node, Python, JVM…) y ejecuta el código de inicialización (importaciones, clientes SDK, conexión a red privada).
-2. **Caliente**: el proceso existe. La siguiente invocación reutiliza conexiones y memoria. La latencia cae.
-3. **Reenfriamiento**: tras un periodo de inactividad (minutos, no horas predecibles) el *sandbox* desaparece. El siguiente evento vuelve a pagar el arranque.
-
-El **cold start** no es un bug: es el precio de escalar a cero. Duele cuando el p99 de una API síncrona (búsqueda, precio, checkout) incluye el arranque. Duele menos en un webhook asíncrono o en un *cron* de conciliación.
-
-Tácticas, cada una con coste: paquete e importaciones mínimas; runtime ligero (a menudo a costa del ecosistema); *provisioned concurrency* (dejas el pago puro por uso); sacar el camino síncrono a contenedor; lógica breve en el borde (sección 3). Un cold start de 1,2 s en “añadir al carrito” es inaceptable; el mismo 1,2 s al generar la miniatura que sube el vendedor es irrelevante.
-
-### Límites que son arquitectura, no letra pequeña
-
-Los proveedores publican techos. Tratarlos como detalle de operaciones es un error: **el techo es un requisito no funcional**. Valores ilustrativos (orden de magnitud; hay que leer la cuota real de la cuenta):
-
-- **Timeout**: segundos a ~15 minutos. Una conciliación de 40 minutos no es una función; es un *job* o un *step function* con pasos cortos.
-- **Memoria**: de 128 MB a varios GB. Más memoria suele dar más CPU. Subdimensionar produce timeouts opacos; sobredimensionar infla el coste por GB-segundo.
-- **Tamaño de payload** síncrono: pocos MB. Un CSV de catálogo de 80 MB no entra por la pasarela de funciones; entra por almacenamiento de objetos y un evento de “objeto creado”.
-- **Concurrencia**: un número de ejecuciones simultáneas por cuenta, región y a veces por función. Un flash sale puede chocar con el techo y devolver 429. El techo hay que **reservarlo** para el checkout y dejar el redimensionado de imágenes en una cola con concurrencia acotada.
-- **Disco efímero** (`/tmp`) y **conexiones**: `/tmp` no es disco de producto; un pool de PostgreSQL por invocación agota el `max_connections`. Usa proxy de conexiones o una API de datos.
+En el monolito modular del Capítulo 4, cada módulo tiene un adaptador de persistencia. El adaptador puede ser Prisma, Hibernate, `pg` o SQL a mano. El dueño sigue siendo el **módulo**, no la librería. Un repositorio `ProductRepository` compartido por catálogo y checkout es el lodazal con otro nombre: dos escritores, un modelo mentiroso, migraciones que nadie se atreve a aplicar.
 
 ```typescript
-// Handler de webhook: corto, idempotente, sin pool propio a la BD de pedidos
-export async function onPaymentEvent(event: PaymentEvent): Promise<void> {
-  const already = await inbox.get(event.eventId);
-  if (already) return;
+// Puerto del modulo de pedidos: el ORM queda detras
+export interface OrderStore {
+  insertPending(order: NewOrder): Promise<OrderId>;
+  markPaid(orderId: OrderId, attemptId: string): Promise<void>;
+  getById(orderId: OrderId): Promise<Order | null>;
+}
+```
 
-  await orders.applyPayment({
-    orderId: event.orderId,
-    eventId: event.eventId,
-    status: event.status,
+Checkout habla `OrderStore`. Catálogo no importa ese puerto para hacer un JOIN. Si necesita el título de un anuncio en el pedido, guarda un **snapshot** de texto en `order_lines` en el momento de la compra, o llama a la API interna de catálogo. Esa elección es de datos, no de framework.
+
+## 2. Dueño de escritura y single writer
+
+El [Capítulo 4](capitulo_04.md) prohibió **dos escritores** sobre la misma tabla. Aquí esa regla se convierte en un mapa: cada store tiene **un** dueño de escritura, lectores explícitos y una política si alguien más necesita el dato.
+
+**Single writer** no significa “un solo proceso”. Significa **un solo dueño de la verdad**: un módulo o servicio cuyas transacciones definen el estado. Varias réplicas del mismo Deployment de checkout pueden escribir `orders` porque son el mismo dueño, con el mismo esquema y las mismas invariantes. Un worker de informes que hace `UPDATE orders SET status = ...` es un segundo escritor, aunque corra de noche.
+
+### Por qué duele el segundo escritor
+
+Tres fallos típicos: un job de conciliación pisa `Pagado` con `Pendiente`; un importador CSV escribe otro precio en `listings` y Redis muestra una tercera cifra; el backup no deja saber qué transacción ganó. La regla operativa: **escrituras por el dueño; lecturas por API, vista publicada o proyección**. Un JOIN de checkout contra `listings` se sustituye por identificador opaco más snapshot o por llamada.
+
+### Tablas del marketplace y su dueño
+
+| Store | Dueño de escritura | Lectores habituales | Notas |
+|-------|--------------------|---------------------|-------|
+| `listings` | Módulo catálogo | BFF, búsqueda (proyección), checkout (vía API o snapshot) | Precio de lista; no es el precio cobrado si hay cupón |
+| `listing_media` | Módulo catálogo | CDN, ficha | Binarios fuera de PostgreSQL |
+| `orders`, `order_lines` | Módulo checkout | BFF de cuenta, envíos (tras evento), soporte | `listing_id` opaco |
+| `payment_attempts` | Módulo pagos | Checkout, conciliación, soporte | Clave de idempotencia única |
+| `stock_snapshots` | Adaptador de inventario | Catálogo (badge “pocas unidades”), checkout solo como pista | El maestro es el ERP |
+| `shipments`, `tracking_events` | Módulo envíos | Cuenta del comprador, vendedor | Nace tras `OrderPaid` |
+| Redis listados | Catálogo (relleno e invalidación) | BFF, SPA | TTL 60 s |
+| Índice de búsqueda | Proyector de catálogo | BFF de búsqueda | Reconstruible |
+| ERP existencias | Sistema legado | Adaptador (ACL, Cap. 6) | El marketplace no escribe el maestro salvo reserva vía contrato |
+
+`stock_snapshots` merece una frase extra. El Capítulo 4 lo marcó como caché local: el adaptador **escribe** la foto, pero **no es dueño de las existencias**. Si el snapshot dice 3 y el ERP dice 0, gana el ERP. Checkout reserva contra el legado (con timeout y breaker del Capítulo 1), no contra la foto. La foto sirve para no martillear SOAP en cada tarjeta de catálogo.
+
+```mermaid
+flowchart TB
+  catalogo[Catalogo]
+  checkout[Checkout]
+  pagos[Pagos]
+  adaptador[Adaptador stock]
+  envios[Envios]
+  listings[(listings)]
+  orders[(orders)]
+  attempts[(payment_attempts)]
+  snapshots[(stock_snapshots)]
+  shipments[(shipments)]
+  erp[(ERP inventario)]
+  catalogo -->|unico escritor| listings
+  checkout -->|unico escritor| orders
+  pagos -->|unico escritor| attempts
+  adaptador -->|unico escritor| snapshots
+  envios -->|unico escritor| shipments
+  adaptador -->|reserva y lectura| erp
+  checkout -->|listing_id opaco| listings
+```
+
+Las flechas de escritura son exclusivas. La flecha de checkout hacia `listings` es de **lectura de identificador**, no de UPDATE. Si en tu diagrama aparece un segundo origen hacia la misma tabla, el mapa está mal o el sistema está mal.
+
+### Dueño en monolito modular y tras extraer pagos
+
+Mientras catálogo, checkout y pagos viven en un proceso, el single writer se hace cumplir con esquemas PostgreSQL (`catalog`, `checkout`, `payments`), roles de base distintos y tests de arquitectura. Extraer pagos ([Capítulo 4](capitulo_04.md)) no cambia el dueño: cambia el **transporte**. `payment_attempts` viaja con el servicio de pagos. Checkout deja de tener `GRANT INSERT` sobre esa tabla. El outbox del Capítulo 5 viaja con cada dueño: `checkout.outbox`, `payments.outbox`.
+
+```sql
+-- Roles: cada modulo solo escribe su esquema
+CREATE ROLE catalog_writer;
+CREATE ROLE checkout_writer;
+CREATE ROLE payments_writer;
+
+GRANT USAGE ON SCHEMA catalog TO catalog_writer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA catalog TO catalog_writer;
+
+-- checkout puede leer un identificador publicado, no mutar listings
+GRANT USAGE ON SCHEMA catalog TO checkout_writer;
+GRANT SELECT ON catalog.listing_ids_public TO checkout_writer;
+```
+
+La vista `listing_ids_public` es un contrato de lectura, no un atajo para copiar el modelo de catálogo. Si checkout necesita más campos, o llama a `CatalogModuleApi` o guarda snapshot en `order_lines`.
+
+### Qué no es dueño
+
+Redis no es dueño del precio. El índice no es dueño del anuncio: si discrepa con `listings`, se reindexa. La réplica es el mismo registro, atrasado. El backup es un artefacto de recuperación, no un store de consulta. Soporte no edita `orders.status` en SQL: usa un comando del dueño (`forceCancel` con auditoría).
+
+> **Detén y diseña.** Elige `orders` o `payment_attempts`. Escribe en una frase quién es el único escritor, quién puede leer y qué pasa si soporte “corrige” una fila en SQL. Si tu frase admite dos escritores, reescribe el mapa antes de seguir.
+
+### Identificadores opacos y snapshots
+
+Cuando checkout crea un pedido, copia lo que el comprador aceptó: título, precio unitario, `sellerId`, `listingId`. Ese snapshot **no** se actualiza si el vendedor cambia el título mañana. El pedido es un hecho histórico. Catálogo sigue siendo dueño del anuncio vivo. Confundir ambos produce tickets de “el pedido cambió solo”.
+
+```sql
+CREATE TABLE checkout.order_lines (
+  order_id        uuid NOT NULL,
+  line_no         int  NOT NULL,
+  listing_id      uuid NOT NULL,  -- opaco: no hay FK a catalog.listings
+  title_snapshot  text NOT NULL,
+  unit_price_cents int NOT NULL,
+  currency        char(3) NOT NULL,
+  seller_id       uuid NOT NULL,
+  PRIMARY KEY (order_id, line_no)
+);
+```
+
+La ausencia de FK entre esquemas de distinto dueño es deliberada (Capítulo 4). La integridad referencial entre contextos se sostiene con contratos y con procesos de compensación, no con un `ON DELETE CASCADE` que borre pedidos porque se retiró un anuncio.
+
+## 3. Modelo por contexto frente a modelo canónico
+
+Un **modelo canónico** promete un único `Product` para catálogo, almacén, pedido, factura y búsqueda. En un PowerPoint parece orden. En el marketplace **miente**, porque cada contexto necesita invariantes distintas sobre “la misma” cosa.
+
+| Contexto | Cómo se llama | Qué le importa | Qué ignora |
+|----------|---------------|----------------|------------|
+| Catálogo | `Listing` | Visibilidad, precio de lista, medios, vendedor | Reserva de almacén, tracking |
+| Checkout | `OrderLine` | Precio aceptado, cantidad, snapshot | SEO, facetas de búsqueda |
+| Inventario (ERP) | Material / SKU de almacén | Existencias, lote, centro | Título comercial, fotos |
+| Búsqueda | Documento indexado | Texto, facetas, ranking | Intentos de cobro |
+| Envíos | Bulto / `Shipment` | Dirección, peso, transportista | Descripción larga del anuncio |
+| Pagos | `PaymentAttempt` | Importe, moneda, clave de idempotencia | Stock |
+
+El canónico `Product` acaba con cuarenta columnas nullable: `warehouse_bin`, `seo_slug`, `captured_amount`, `tracking_code`. Cada contexto lee un subconjunto y escribe “su” parte. Eso es dos escritores disfrazados de modelo único.
+
+### Traducción frente a copia
+
+Hay dos formas honestas de cruzar contextos:
+
+**Traducción.** Un adaptador convierte el lenguaje ajeno al propio. La ACL del [Capítulo 6](capitulo_06.md) traduce el material SAP a `availableForSale` para el marketplace. Checkout no guarda el código de centro logístico. La traducción vive en el borde; el modelo interno permanece pequeño.
+
+**Copia (proyección o snapshot).** Un consumidor guarda una vista reducida para leer sin llamar al dueño en cada petición. `stock_snapshots` es copia. El documento del índice de búsqueda es copia. El `title_snapshot` de la línea de pedido es copia histórica. La copia **declara** su dueño de origen y su frescura. No se presenta como registro.
+
+Traducir no es copiar el ERP entero a PostgreSQL “para ir más rápido”. Copiar no es autorizar al proyector a escribir de vuelta en `listings`. El ERP pasa por la ACL y deja `stock_snapshots`; `Listing` alimenta el documento de búsqueda y el snapshot de `OrderLine`. Cada copia declara origen y frescura.
+
+### Por qué un esquema único Product miente
+
+Tres mentiras concretas:
+
+1. **Identidad.** El vendedor publica un `Listing`. El ERP conoce un material. A veces hay N anuncios por material (packs, outlets). Un `product_id` único obliga a unificar lo que el negocio distingue.
+2. **Tiempo.** El precio del anuncio cambia. El precio de la línea de pedido no. Un `Product.price` compartido reescribe la historia o congela el catálogo.
+3. **Ciclo de vida.** Un anuncio se oculta. Un pedido pagado sigue existiendo. Un envío puede reexpedirse. Un solo estado `Product.status` no cubre las tres máquinas.
+
+Vernon insiste en **bounded contexts** con modelos distintos y traducción en el límite. Fowler describe el *Published Language* y la *Anti-Corruption Layer* para no compartir el modelo interno. En este cuaderno hace falta **no compartir tablas**.
+
+### Contrato publicado, no fila compartida
+
+El evento `ListingPublished` del Capítulo 5 y la API `getPurchasable` del Capítulo 4 son **lenguaje publicado**. Llevan lo mínimo: `listingId`, `sellerId`, `price`, `title`, `isAvailable`. No llevan `listing_media` ni el JSON interno de moderación. El proyector de búsqueda consume ese lenguaje y construye su documento. Si mañana catálogo parte `price` en `list_price` y `promo_price`, el contrato publicado versiona; el índice se rellena de nuevo. El modelo interno de catálogo puede cambiar sin un ALTER en cinco servicios.
+
+```yaml
+# Lenguaje publicado (extracto): no es la fila SQL
+type: ListingPublished
+version: 1
+data:
+  listingId: "l-2044"
+  sellerId: "s-9"
+  title: "Auriculares inalambricos"
+  price:
+    cents: 4590
+    currency: "EUR"
+  isAvailable: true
+```
+
+### Cuándo un canónico sí sirve
+
+Un DTO versionado de borde puede existir si nadie lo persiste como esquema interno. El OpenAPI de Vendor API (Capítulo 6) es ese canónico estrecho: catálogo traduce a `Listing`; el ERP ve la ACL. El error es persistir el canónico y hacer que todos los módulos lo escriban.
+
+### Informes y el almacén analítico
+
+“Ventas por categoría y stock” cruza contextos. No se resuelve con un JOIN en la API pública. Va a un modelo de lectura analítico, con retraso declarado. Si el informe y el checkout discrepan en un euro, manda el checkout. El analítico no es segundo escritor.
+
+## 4. Migraciones compatibles: expand/contract
+
+Un esquema vivo cambia. El marketplace no puede parar la tienda para un `ALTER` que bloquee `listings` en hora punta. Los lectores —BFF, proyector de búsqueda, réplica, checkout— deben seguir funcionando mientras el dueño evoluciona. La táctica es **expand/contract** (también llamada *parallel change*): primero amplías, luego migras el uso, luego retiras lo viejo.
+
+Fowler y Sadalage tratan el esquema como código que se despliega en pasos compatibles. Kleppmann insiste en que lectores y escritores de versiones distintas coexisten durante un rolling update. El [Capítulo 8](capitulo_08.md) desplegará pods nuevos junto a viejos; si la migración exige que todos vean la columna nueva el mismo segundo, el rolling update rompe la tienda.
+
+### Las tres fases
+
+| Fase | Qué haces | Qué debe seguir funcionando |
+|------|-----------|-----------------------------|
+| **Expand** | Añades columna, tabla o índice nuevos; escribes en ambos sitios si hace falta | Lectores viejos y nuevos |
+| **Migrate** | Backfill, doble lectura o conmutación de código | Tráfico real; métricas de huecos |
+| **Contract** | Dejas de escribir lo viejo; retiras columna o código | Solo lectores ya actualizados |
+
+Nunca empieces por `DROP COLUMN` ni por `RENAME` en un solo paso. Un rename es un contract y un expand a la vez: los lectores viejos buscan el nombre antiguo y fallan.
+
+### Columnas nuevas: nullable o con default seguro
+
+Una columna nueva **NOT NULL sin default** en una tabla grande bloquea o reescribe, y los INSERT viejos fallan. El camino habitual:
+
+1. Añadir la columna **nullable** (o con default que no mienta).
+2. Desplegar código que **escribe** la columna nueva y sigue leyendo la vieja si la nueva es null.
+3. Backfill por lotes.
+4. Cuando no quedan nulls, endurecer constraints si el negocio lo exige.
+5. Retirar la columna vieja en un release posterior.
+
+```sql
+-- Expand: el listing sigue sirviendo price_cents; aparece promo_price_cents
+ALTER TABLE catalog.listings
+  ADD COLUMN promo_price_cents integer NULL;
+
+-- El escritor nuevo rellena ambos mientras dure la transicion
+UPDATE catalog.listings
+SET promo_price_cents = price_cents
+WHERE promo_price_cents IS NULL
+  AND listing_id = $1;  -- en produccion: backfill por lotes, no un UPDATE masivo ciego
+
+-- Lectura tolerante (conceptual): si no hay promo, usa lista
+-- SELECT COALESCE(promo_price_cents, price_cents) AS charge_base ...
+```
+
+`promo_price_cents` nullable no significa “el precio es opcional”. Significa “esta fila aún no se ha migrado”. El código de checkout, durante la transición, usa `COALESCE`. Cuando el backfill termina y todos los escritores rellenan la columna, puedes pasar a NOT NULL en una ventana medida.
+
+### No romper lectores
+
+Lectores que debes listar **antes** del ALTER:
+
+- API de catálogo y BFF.
+- Proyector del índice de búsqueda.
+- Relleno de Redis (ADR-012).
+- Checkout, si aún lee algún campo de catálogo por vista.
+- Réplica de lectura (el lag implica que el ALTER llega después).
+- Jobs de informes.
+- Restore: un backup viejo debe poder levantarse con el binario de recuperación documentado.
+
+Un lector “roto” no siempre es un 500. A veces es un precio `null` pintado como 0 €. El contract test del Capítulo 6 aplica también a esquemas internos: el proyector falla el build si `price.cents` desaparece del evento `ListingPublished`.
+
+```mermaid
+flowchart TD
+  expand[Expand: columna nullable]
+  dual[Escritura dual o COALESCE]
+  backfill[Backfill por lotes]
+  switchRead[Lectores usan columna nueva]
+  contract[Contract: retirar columna vieja]
+  expand --> dual
+  dual --> backfill
+  backfill --> switchRead
+  switchRead --> contract
+```
+
+Cada flecha es un **release** distinto, o al menos un paso con bandera. Meter expand y contract en el mismo despliegue es el rename disfrazado.
+
+### Ejemplo: partir `price_cents` en lista y promo
+
+Contexto: producto quiere mostrar precio tachado. Hoy `listings.price_cents` es el único precio. Checkout cobra ese valor salvo cupón.
+
+1. **Expand.** Añadir `list_price_cents` y `sale_price_cents` nullable. Seguir escribiendo `price_cents`.
+2. **Código.** El publicador de anuncios escribe los tres. El BFF lee `COALESCE(sale_price_cents, price_cents)`. Redis guarda el DTO ya resuelto, no la fila cruda.
+3. **Backfill.** `list_price_cents = price_cents`, `sale_price_cents = price_cents` donde no hay promo.
+4. **Evento.** `ListingPublished` v2 añade `listPrice` y mantiene `price` como precio efectivo (compatibilidad, Cap. 6).
+5. **Contract.** Cuando no quedan lectores de `price_cents`, dejar de escribirla y, semanas después, eliminarla.
+
+Checkout **no** lee Redis para el cobro (ADR-012). Durante la migración, checkout obtiene el precio efectivo por la API de catálogo o por el snapshot de la línea. Si el BFF muestra promo y checkout cobra lista, el escenario de calidad de consistencia ha fallado, aunque el ALTER haya sido “nullable y bonito”.
+
+### Índices, constraints y proceso de admin
+
+`CREATE UNIQUE INDEX CONCURRENTLY` es expand; quitar el único viejo es contract. Si dos vendedores pudieran publicar el mismo `sku` en la ventana, el negocio acepta duplicados temporales o bloquea altas: eso va en la ADR. Las FK entre esquemas de distinto dueño se retiran después de dejar de depender del JOIN.
+
+El Capítulo 8 trata las migraciones como proceso de administración. Diez pods no corren `ALTER` a la vez. Un Job aplica el expand; el orden es expand → código compatible → backfill → contract.
+
+## 5. Caché, búsqueda e índices
+
+Leer el registro en cada GET de listado no escala en rebajas. Por eso existen **cachés** e **índices**. Ninguno de los dos es sistema de registro. Si Redis se vacía, la tienda se pone lenta y sigue vendiendo. Si `listings` se corrompe, Redis e índice solo replican la corrupción más rápido.
+
+### ADR-012: Redis, TTL 60 s
+
+El [Capítulo 2](capitulo_02.md) registró **ADR-012**: caché de lectura en Redis para listados y búsquedas populares, TTL de 60 s, invalidación al publicar un cambio de precio. El checkout **no** lee esa caché para el precio final: consulta el registro (y stock al legacy con timeout).
+
+El TTL es una **política de frescura**, no un número mágico de rendimiento. Sesenta segundos significa: aceptamos que una tarjeta muestre el precio anterior durante como máximo un minuto, más el tiempo de invalidación si el mensaje se pierde. Si el mensaje de invalidación se pierde, el TTL es la red de seguridad. Por eso un TTL de un día “porque el hit ratio era bajo” contradice la ADR aunque la latencia mejore.
+
+| Clave (conceptual) | Contenido | TTL | Invalidación |
+|--------------------|-----------|-----|--------------|
+| `listing:l-2044` | DTO de ficha | 60 s | `ListingUpdated` |
+| `search:q=auriculares:p=1` | Página de resultados | 60 s | TTL basta; invalidar por query es caro |
+| `stockbadge:l-2044` | “pocas unidades” desde snapshot | 30–60 s | Actualización del adaptador |
+| Precio de cobro | No vive en Redis | — | Checkout lee registro |
+
+```typescript
+async function getListingCard(listingId: string, cache: Redis, catalog: CatalogStore) {
+  const cached = await cache.get(`listing:${listingId}`);
+  if (cached) return JSON.parse(cached) as ListingCard;
+
+  const row = await catalog.getPublished(listingId);
+  if (!row) return null;
+
+  const card = toCard(row); // DTO de lectura, no la fila ORM
+  await cache.set(`listing:${listingId}`, JSON.stringify(card), { ttlSeconds: 60 });
+  return card;
+}
+```
+
+Si Redis no responde, el BFF **degrada** a PostgreSQL (consecuencia ya escrita en ADR-012). El Circuit Breaker del Capítulo 1 aplica al cliente Redis igual que a la pasarela: no dejes que un timeout de 5 s en caché tumbe el p95 del listado.
+
+### Qué no cachear
+
+No cachees el resultado de `placeOrder`, el estado `Pagado` / `Rechazado`, la reserva del último artículo, tokens de pasarela ni respuestas de soporte con datos personales en una caché compartida (Capítulo 12). El [Capítulo 9](capitulo_09.md) repetirá la idea en el CDN: una ficha puede vivir 60 s; “unidades disponibles = 1” no.
+
+### El índice de búsqueda es una proyección
+
+La búsqueda por texto, facetas y ranking no se hace con `LIKE '%auriculares%'` sobre `listings` en hora punta. Un motor de índice (OpenSearch, Elasticsearch, o el `tsvector` de PostgreSQL si el volumen lo permite) guarda **documentos** derivados.
+
+Reglas:
+
+1. El proyector es el único escritor del índice.
+2. El documento se reconstruye desde `listings` + snapshots necesarios.
+3. Un reindex completo es una operación normal, no un incidente.
+4. Checkout no consulta el índice para decidir el precio.
+5. Si el índice va atrasado, la ficha por `listingId` sigue saliendo del registro o de Redis.
+
+```mermaid
+flowchart LR
+  listings[(listings)]
+  outbox[Outbox catalogo]
+  proyector[Proyector busqueda]
+  indice[(Indice)]
+  redis[(Redis TTL 60 s)]
+  bff[BFF listados]
+  checkout[Checkout]
+  listings --> outbox
+  outbox --> proyector
+  proyector --> indice
+  listings --> redis
+  bff --> redis
+  bff --> indice
+  checkout --> listings
+```
+
+El outbox del Capítulo 5 evita la doble escritura “guardo el listing y actualizo el índice en la misma petición, salvo que el proceso muera”. El proyector consume `ListingPublished` / `ListingUpdated` con **inbox** (sección 7) y escribe el documento. Si el índice se pierde, replay o reindex desde el registro.
+
+### PostgreSQL también indexa
+
+Antes de un motor aparte, los índices B-tree y GIN del propio PostgreSQL cubren “pedidos de este comprador” y búsqueda simple. Un índice es una proyección **dentro** del mismo store: acelera lecturas, no cambia el dueño. Crear índices en el primario durante el pico bloquea; `CONCURRENTLY` y ventanas importan. La réplica de lectura puede servir consultas de soporte; el cobro sigue en el primario.
+
+### Frescura observable
+
+TTL sin métrica es un deseo. Mide hit ratio de Redis (ADR-012 pide revisión si baja de 70 % tras campaña), edad máxima de clave, lag del proyector y una muestra de precios índice frente a `listings`. El Capítulo 13 instrumentará esto. Cada proyección del mapa tiene dueño de origen y retraso máximo aceptable.
+
+> **Detén y diseña.** Un vendedor cambia el precio de 45,90 € a 39,90 €. Lista, en orden, qué ocurre en `listings`, outbox, Redis, índice y checkout. Marca el instante a partir del cual un comprador puede pagar 39,90 € y el instante a partir del cual la tarjeta **debe** mostrar 39,90 €. Si ambos instantes son “inmediato en todos los stores”, tu diseño ignora PACELC.
+
+### Invalidación y estampida
+
+Cuando caduca una clave caliente, mil peticiones pueden ir a PostgreSQL a la vez. Tácticas: TTL con jitter, *single flight* (una sola reconstrucción), o servir la copia caducada unos segundos mientras se refresca. Elige una y escríbela.
+
+La invalidación por evento (`DEL listing:l-2044`) reduce la ventana de 60 s, pero no la elimina: el evento puede ir atrasado. Por eso ADR-012 combina **TTL e invalidación**. Solo TTL deja más retraso. Solo invalidación deja la clave eterna si el mensaje se pierde.
+
+## 6. Réplicas, backups y RPO/RTO ligero
+
+Una **réplica** copia el registro para leer o para failover. Un **backup** es una copia en el tiempo para recuperar. Mezclar ambos conceptos produce frases peligrosas: “tenemos réplica, no hace falta backup”. La réplica replica también el `DELETE` accidental y el `UPDATE` corrupto. El backup, si está ensayado, te devuelve a un instante anterior.
+
+Este capítulo no es un plan de DR completo. Sí exige números ligeros y un **ensayo de restore**. El pilar de fiabilidad de AWS Well-Architected trata backups y recuperación como diseño, no como script olvidado. La replicación lógica de PostgreSQL publica cambios de tabla hacia un suscriptor: útil para proyecciones y migraciones; no sustituye el backup ni el archivado de WAL para *point-in-time recovery*.
+
+### Réplica de lectura
+
+| Uso | ¿Réplica de lectura? | Motivo |
+|-----|----------------------|--------|
+| Listado de catálogo | A veces, si Redis no basta | Acepta lag de segundos |
+| Búsqueda | El índice ya es proyección | No hace falta leer `listings` en cada query |
+| Checkout al cobrar | No | El lag puede mostrar un pedido inexistente o un precio viejo |
+| Panel de soporte | Sí, con aviso de retraso | Consultas pesadas fuera del primario |
+| Conciliación de pagos | Cuidado | Un lag de minutos puede “perder” un attempt recién escrito |
+
+PACELC (Capítulo 5): sin partición, la réplica elige **latencia** (y descarga del primario) a cambio de **consistencia** de lectura. El cobro elige consistencia.
+
+La replicación **física** (streaming) copia el clúster entero. La replicación **lógica** publica cambios de tablas elegidas. En el marketplace, la lógica encaja si un proyector o un Postgres de informes quiere solo `listings` y `orders`, sin el esquema interno de moderación. Sigue siendo una copia: el dueño de escritura no cambia. Un consumidor lógico que escribe de vuelta en el primario es un segundo escritor.
+
+### Backups: qué, cada cuánto, dónde
+
+Por cada store de registro:
+
+| Store | Backup | Notas |
+|-------|--------|-------|
+| PostgreSQL pedidos + pagos | Continuo (WAL) + snapshots | RPO bajo: hay dinero |
+| PostgreSQL catálogo | Continuo o snapshots frecuentes | Reconstruir anuncios desde vendedores es caro pero posible a medias |
+| PostgreSQL envíos | Snapshots | Retraso tolerable mayor que en cobro |
+| Redis | Opcional | Se reconstruye desde `listings`; no es el restore crítico |
+| Índice de búsqueda | Opcional | Reindex desde registro |
+| `stock_snapshots` | No prioritario | Se reconstruye desde el ERP |
+| ERP | Responsabilidad del dueño legado | El marketplace no restaura el maestro |
+| Object storage de medios | Versionado / replicación del bucket | El `listing_id` sin binario es ficha rota |
+
+Redis y el índice **pueden** respaldarse para acortar el tiempo de reconstrucción. No entran en la misma frase que “RPO de pedidos = 1 minuto”.
+
+### RPO y RTO, sin teatro
+
+- **RPO** (*Recovery Point Objective*): cuánto dato, medido en tiempo, aceptas perder. RPO de 5 minutos en `orders` significa que un desastre puede borrar hasta 5 minutos de pedidos confirmados.
+- **RTO** (*Recovery Time Objective*): cuánto tiempo aceptas estar sin el servicio de ese store. RTO de 1 hora en checkout es una decisión de negocio, no un deseo de operaciones.
+
+| Store | RPO orientativo | RTO orientativo | Comentario |
+|-------|-----------------|-----------------|------------|
+| `orders` + `payment_attempts` | ≤ 1–5 min | ≤ 1 h | Deben volver **juntos** (sección 8) |
+| `listings` | ≤ 15 min | ≤ 2 h | La tienda puede degradar búsqueda |
+| `shipments` | ≤ 15 min | ≤ 4 h | El pedido pagado ya existe |
+| Redis / índice | N/A (reconstrucción) | Minutos a horas | Tras restore del registro |
+| ERP | Lo define el legado | Lo define el legado | Contrato y degradación (Cap. 5) |
+
+Estos números son de ejemplo para el laboratorio. Los tuyos salen de un escenario de calidad y de lo que operaciones puede ensayar. Un RPO de cero exige réplica síncrona. Aquí basta con **escribir el número** y el TTL o la frescura asociada; el Capítulo 10 medirá latencia, no este mapa.
+
+### Ensayo de restore
+
+Un backup no ensayado es una hipótesis. El ensayo mínimo:
+
+1. Restaurar el snapshot + WAL a un entorno aislado, no encima de producción.
+2. Arrancar el binario de checkout/pagos contra esa base.
+3. Comprobar un pedido pagado conocido: existe, el `payment_attempt` cuadra, el outbox no reenvía cobros.
+4. Medir el tiempo real (eso es tu RTO observado).
+5. Anotar el punto temporal alcanzado (eso es tu RPO observado).
+6. Reconstruir Redis e índice desde el registro restaurado.
+7. Borrar el entorno de ensayo.
+
+```sql
+-- Tras restore: comprobacion conceptual, no un script de produccion
+SELECT o.order_id, o.status, p.attempt_id, p.status AS pay_status
+FROM checkout.orders o
+LEFT JOIN payments.payment_attempts p ON p.order_id = o.order_id
+WHERE o.order_id = '8891';
+-- Esperado: Pagado + attempt capturado. Si el attempt falta, la unidad de restore estaba mal cortada.
+```
+
+Si `orders` se restauró al minuto T y `payment_attempts` al minuto T−20, aparecen pedidos pagados sin intento o intentos sin pedido. Por eso la sección 8 habla de **qué se restaura junto**.
+
+### Fallos que el backup no cubre solo
+
+Corrupción lógica detectada tarde exige retención de varios días, no solo el último snapshot. Un listing borrado se recupera del backup; Redis y el índice hay que invalidar. La pérdida de región queda fuera de este capítulo. Si se pierde el secreto de cifrado del backup, la copia es un ladrillo (Capítulo 12).
+
+La replicación lógica de PostgreSQL ayuda a migrar de versión o a alimentar informes: publicación en el origen, suscripción en el destino. Durante un expand/contract grande puedes hacer dual-run. El destino no se declara segundo primario de escritura.
+
+## 7. Proyecciones y consistencia de lectura
+
+Una **proyección** es un modelo de lectura derivado de hechos o del registro. El índice de búsqueda, la vista “mis pedidos”, el badge de stock y Redis son proyecciones o cachés. El [Capítulo 5](capitulo_05.md) introdujo consistencia eventual, CAP y PACELC. Aquí el foco es **la lectura después de persistir**.
+
+### PACELC: listado frente a cobro
+
+Sin partición de red (el caso habitual):
+
+| Lectura | Elección | Qué ve el comprador |
+|---------|----------|---------------------|
+| Listado / búsqueda | Latencia (L) | Precio de hasta 60 s; resultados casi al día |
+| Ficha por id desde Redis | Latencia (L) | Igual; miss va al registro |
+| Checkout: precio y pedido | Consistencia (C) | El importe cobrado es el del registro / snapshot de línea |
+| “Mis pedidos” justo tras pagar | C percibida o retraso corto | Si lees réplica, puedes no ver el pedido: lee primario o espera |
+| Tracking de envío | Latencia (L) | El manifiesto tarda; el pedido ya está pagado |
+
+El error de producto es usar la misma política para la home y para el botón Pagar. ADR-012 ya lo separó. Este capítulo lo extiende a réplicas e índice: **ninguna proyección entra en el camino de captura del cobro**.
+
+### Lectura de la propia escritura
+
+El comprador paga y abre “Mis pedidos”. Si esa pantalla lee una réplica con 3 s de lag, el pedido “no existe”. Tácticas: leer el primario para el autor durante una ventana corta; devolver el pedido en la respuesta de `placeOrder`; o esperar a que la proyección alcance un token de versión. Elige una. “Ya aparecerá” sin mensaje es un ticket de soporte.
+
+### Inbox del consumidor
+
+El outbox garantiza que el hecho salió con el estado. El consumidor aún puede recibir el mismo `ListingUpdated` dos veces (entrega al menos una vez, Cap. 5). El **inbox** (o tabla de procesados) registra la clave de idempotencia **antes** o **en la misma transacción** que el efecto local.
+
+```sql
+-- Inbox del proyector de busqueda
+CREATE TABLE search.inbox (
+  idempotency_key text NOT NULL,
+  consumer        text NOT NULL,
+  processed_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (idempotency_key, consumer)
+);
+
+-- En la misma transaccion: marcar inbox y upsert del documento
+BEGIN;
+INSERT INTO search.inbox (idempotency_key, consumer)
+VALUES ('listing_l-2044_v17', 'search-projector')
+ON CONFLICT DO NOTHING;
+-- si insertó 0 filas, ya estaba procesado: ROLLBACK o salir
+INSERT INTO search.documents (listing_id, body, price_cents, version)
+VALUES ('l-2044', '...', 3990, 17)
+ON CONFLICT (listing_id) DO UPDATE
+  SET body = EXCLUDED.body,
+      price_cents = EXCLUDED.price_cents,
+      version = EXCLUDED.version
+  WHERE search.documents.version < EXCLUDED.version;
+COMMIT;
+```
+
+La condición `version < EXCLUDED.version` evita que un evento atrasado pise uno más nuevo. El reloj de pared no arbitra (Capítulo 5): la **versión del dueño** sí.
+
+```typescript
+async function onListingUpdated(evt: ListingUpdated, db: SearchDb) {
+  await db.transaction(async (tx) => {
+    const inserted = await tx.inbox.tryInsert(evt.idempotencyKey, "search-projector");
+    if (!inserted) return;
+    await tx.documents.upsertIfNewer(evt.listingId, evt.version, evt.payload);
   });
 }
 ```
 
-El código es deliberadamente aburrido. La arquitectura está en el **inbox de idempotencia**, en el timeout (un webhook no debe reintentar 15 minutos de lógica de envíos) y en el permiso mínimo: esta función no lee el catálogo ni escribe en facturación fiscal.
+Envíos usa la misma idea con unique `order_id` en `shipments` (Capítulo 5). El inbox es el patrón general cuando el efecto no tiene unique natural.
 
-### Coste por invocación: la cuenta que sí hay que hacer
+### Proyección “mis pedidos”
 
-La factura FaaS típica tiene dos ejes: **número de invocaciones** y **GB-segundo** (memoria configurada × duración facturable). A veces hay cargo por transferencia, por gateway y por logs. Una regla útil: *estima el camino feliz y el camino de pico; ignora el promedio*.
+Soporte y la cuenta del comprador filtran por email, estado y fecha. Puedes consultar `orders` en primario o réplica, o mantener `account.order_cards` alimentada por `OrderPaid` y `ShipmentDispatched`. La segunda es una proyección: retraso de segundos, inbox, reindex. Si hay disputa, el importe cobrado se confirma contra `orders` + `payment_attempts`.
 
-Ejemplo de orden de magnitud para el marketplace. Webhook de pago: 2 millones de invocaciones al mes, 512 MB, 200 ms.
+### Consistencia y UI
 
-- GB-segundo ~ 2e6 x 0,5 GB x 0,2 s = 200 000 GB-s.
-- En tarifas públicas habituales de hiperescalador, esa línea es barata frente a una réplica de contenedor 24/7.
-- Si la misma función hace un `sleep` de 8 s esperando a un SOAP legacy, el GB-segundo se dispara ×40 y además ocupas concurrencia. Ahí serverless se vuelve caro **y** frágil.
+Si la búsqueda muestra un anuncio oculto durante 20 s, la ficha por id debe poder decir “no disponible” desde el registro. Si el listado muestra stock “disponible” y el checkout rechaza la reserva, el mensaje al comprador es parte del diseño (Capítulo 5: no vender de más). La proyección no tiene la última palabra sobre invariantes de dinero y stock.
 
-A 200 req/día con picos, FaaS gana (casi todo el mes a cero). A 3 000 req/s estables 14 h, el GB-segundo y el gateway suelen perder frente a 2–3 réplicas reservadas. En una cola de imágenes 0–50 000/h ambos sirven; el criterio es el ecosistema de colas. El coste oculto está en **trazas**, **reintentos** que duplican invocaciones y tiempo de ingeniería. Una función “gratis” que nadie puede depurar es cara.
+### Relación con el outbox
 
-### BaaS: velocidad con forma de producto
-
-BaaS cubre *commodities*: autenticación, objetos, push, a veces una base con reglas. Encaja si aceptas el **modelo de datos y el IAM del proveedor**. En la ADR hay que escribir lock-in de SDK y de reglas de auth, cuotas que aparecen en producción, residencia/DPA (Capítulo 9) y el riesgo de un cliente que habla al BaaS sin *gateway*. Regla: BaaS para *commodity*; FaaS o contenedor para precio, stock, fraude y liquidación.
-
-## 3. Edge: CDN, funciones en el borde y latencia
-
-El **borde** es un conjunto de puntos de presencia (PoP) cercanos al comprador. Históricamente sirvió archivos estáticos. Hoy también ejecuta lógica breve: reescritura de URL, A/B, autenticación de cookie, ensamblado de HTML, personalización grosera, bloqueo de bots.
-
-La motivación es física. Un RTT de Ciudad de México a una región en Virginia puede ser 40–80 ms; a un PoP metropolitano, unos pocos milisegundos. Si el catálogo renderiza 12 recursos y 4 API, esos RTT se multiplican. El CDN recorta **latencia de red y de origen**; las funciones en el borde recortan **viajes de ida y vuelta de lógica que no necesita el origen**.
+Sin outbox, el proyector a veces ve el listing nuevo y a veces no. Con outbox, el proyector ve el hecho **si** el listing se confirmó. El inbox cierra el otro extremo: el hecho puede llegar dos veces. Persistencia completa del flujo de lectura = registro del dueño + outbox + transporte + inbox + proyección + TTL si hay caché delante.
 
 ```mermaid
-flowchart LR
-  comprador[Comprador]
-  pop[PoP CDN y edge]
-  origen[Origen de region]
-  api[API de catalogo]
-  db[(Datos)]
-  comprador -->|HTTPS| pop
-  pop -->|cache hit| comprador
-  pop -->|cache miss o API| origen
-  origen --> api --> db
+sequenceDiagram
+  autonumber
+  participant Cat as Catalogo
+  participant Db as listings y outbox
+  participant Bus as Bus o log
+  participant Proy as Proyector
+  participant Idx as Indice
+  participant Cache as Redis
+  Cat->>Db: update listing y outbox
+  Db->>Bus: ListingUpdated
+  Bus->>Proy: entrega al menos una vez
+  Proy->>Proy: inbox tryInsert
+  Proy->>Idx: upsert si version nueva
+  Proy->>Cache: DEL listing id
 ```
 
-### Qué sí y qué no poner en el borde
+Redis se invalida; el siguiente GET reconstruye con TTL 60 s. El checkout, en paralelo, no mira Redis.
 
-| Encaja en el borde | No encaja (o encaja mal) |
-|--------------------|--------------------------|
-| HTML/CSS/JS versionado, imágenes con TTL | Pedido con stock fuerte y pago |
-| Redirecciones, geo, idioma, *feature flag* de UI | Transacción con consistencia inmediata |
-| Autorización grosera (JWT válido, no roles finos de vendedor) | Consulta a la BD de pedidos |
-| Recorte de imagen y WebP si el *blob* ya está en el CDN | Entrenamiento o inferencia pesada de ranking |
-| WAF, rate limit, bot management | Secretos de pasarela de pago |
+## 8. Mapa de datos del marketplace
 
-Las funciones en el borde suelen tener **menos CPU, menos tiempo y un modelo de I/O distinto** (a menudo *fetch* a orígenes, no sockets arbitrarios). Algunas plataformas arrancan en microsegundos (aislados tipo V8); otras se parecen más a FaaS regional. No son intercambiables: hay que leer el runtime.
+El mapa de datos es el artefacto que une las secciones anteriores. No es un diagrama entidad-relación de 80 tablas. Es una página: stores, dueños, frescura, backups y unidades de restore.
 
-### Caché como decisión de consistencia
+![Figura 7.1 — Duenos de escritura, almacenes de registro, proyecciones, maestro legado y unidades de restore del marketplace.](imagenes/fig14_mapa_datos.svg)
 
-Un CDN no es un acelerador inocente: es una **réplica de lectura con TTL**. El marketplace puede cachear la ficha de un producto 60 s y aceptar que un precio promocional se vea tarde. No puede cachear “unidades disponibles = 1” si dos compradores pagan el último artículo. El patrón habitual es:
+### Inventario mínimo
 
-- **Estático y semiestático** en borde (ficha, reseñas agregadas, banners).
-- **Dinámico barato** en borde con *stale-while-revalidate* (listados).
-- **Dinámico crítico** en región, a menudo con caché de aplicación de segundos y reserva de stock en el checkout (Capítulos 3 y 4).
+| Store | Dueño | Registro | Frescura / TTL | Backup | Se reconstruye desde |
+|-------|-------|----------|----------------|--------|----------------------|
+| `listings` | Catálogo | Sí | Inmediata en primario | Sí | Vendedores, a medias |
+| Redis listados | Catálogo | No | TTL 60 s | Opcional | `listings` |
+| Índice búsqueda | Proyector | No | Lag de proyector | Opcional | `listings` + eventos |
+| `orders` | Checkout | Sí | Primario | Sí, con pagos | No se inventa |
+| `payment_attempts` | Pagos | Sí | Primario | Sí, con pedidos | Pasarela, conciliación parcial |
+| `stock_snapshots` | Adaptador | No | Minutos | No | ERP |
+| ERP existencias | Legado | Sí (externo) | Contrato SOAP/API | Dueño legado | — |
+| `shipments` | Envíos | Sí | Primario | Sí | Eventos + pedidos, a medias |
+| Medios | Catálogo | Sí (binario) | CDN aparte | Versionado | Re-subida del vendedor |
 
-Personalizar en el borde (geo, moneda, experimento) choca con la tasa de acierto: si cada cookie genera una clave, el CDN se vuelve un *proxy* caro. La táctica es **variar poco**: un encabezado de experimento con 2–3 valores, no el `userId` en la clave.
+### Qué se restaura junto
 
-Un escenario de calidad para la home: *comprador en LTE, p95 de primer contenido útil menor que 1,5 s; p95 de API de listado menor que 300 ms*. El borde ayuda al primer contenido. El listado sigue dependiendo del origen salvo que se **replique un índice de lectura** (no la BD de escritura). Esa es la **gravedad de datos**: las fotos sí viven en el borde; el saldo de un cupón, no.
+Una **unidad de restore** es un conjunto de stores que deben volver al **mismo corte temporal** para que el negocio tenga sentido.
 
-## 4. Plataformas internas para desarrolladores (IDP)
+| Unidad | Stores | Por qué juntos |
+|--------|--------|----------------|
+| Dinero y pedido | `orders`, `order_lines`, `payment_attempts`, outbox de checkout y pagos | Un pagado sin attempt, o un attempt sin pedido, es un incidente de conciliación |
+| Anuncio | `listings`, `listing_media` (punteros), outbox de catálogo | Ficha sin evento deja el índice congelado |
+| Envío | `shipments` + referencia a `order_id` | Tras restore de pedidos, reanudar workers; no hace falta el mismo segundo que el cobro si el RPO de envíos es mayor |
+| Proyecciones | Redis, índice, `stock_snapshots` | **Después** del registro; no se restauran “en lugar de” |
 
-Cuando el marketplace tiene un equipo, “abrir un ticket a infra” es molesto. Cuando tiene doce equipos (catálogo, checkout, crecimiento, vendedores, fraude, datos), es un cuello de botella organizacional. Una **plataforma interna para desarrolladores (IDP)** es el producto que esos equipos usan para crear, desplegar, observar y operar software **sin reinventar el *paved road***.
+El ERP **no** entra en la unidad de restore del marketplace. Si el legado pierde datos, es incidente del dueño legado; el adaptador degrada según la ADR de partición del Capítulo 5.
 
-No es un portal con logos. Es un **conjunto de golden paths**: plantillas, pipelines, runtimes, cuentas y políticas que ya cumplen lo mínimo de seguridad, observabilidad y coste. El desarrollador elige “API HTTP en contenedor”, “función de evento” o “job de lote” y obtiene un repositorio, CI, identidad, *dashboards* y un entorno de *preview*.
+### Orden de recuperación (ensayo)
 
-```mermaid
-flowchart TD
-  dev[Desarrollador]
-  portal[Catalogo IDP]
-  path[Golden path]
-  ci[Pipeline CI]
-  runtime[Runtime]
-  dev --> portal --> path --> ci --> runtime
-  runtime --> faas[FaaS]
-  runtime --> k8s[Contenedor]
-  runtime --> edge[Edge]
-```
+Restaura la unidad dinero+pedido al punto T y verifica pedido y attempt. Restaura catálogo (otro T si el RPO lo permite). Reanuda outboxes sin recobrar; el inbox cubre duplicados. Reindexa, calienta Redis, refresca `stock_snapshots` desde el ERP y reanuda envíos. Publicar el outbox restaurado sin inbox duplica manifiestos y correos: el restore es de datos y de mensajería.
 
-### Golden paths, no jaulas
+### Puente al Capítulo 8: volumen persistente frente a base gestionada
 
-Un *golden path* (o *paved road*) es el camino **por defecto** que el 80 % de los servicios debería seguir. Ejemplo para el marketplace:
+El mapa dice **qué** persistir y **quién** escribe. El Capítulo 8 dirá **dónde corre**. Dos opciones habituales:
 
-1. Plantilla `http-service`: contenedor, probes, OpenTelemetry, PDB, cuota de CPU, *pipeline* con tests de contrato.
-2. Plantilla `event-function`: FaaS con *dead letter*, idempotencia, timeout 10 s, concurrencia reservada opcional.
-3. Plantilla `edge-worker`: función de borde con tests de *cache key* y presupuesto de CPU.
-4. Plantilla `batch-job`: contenedor de ejecución única, reintentos, sin servicio ClusterIP.
+| Opción | Qué operas tú | Encaje |
+|--------|----------------|--------|
+| PostgreSQL en volumen persistente del clúster | Disco, failover, backups, parches, réplicas | Laboratorio o equipo con DBA de plataforma fuerte |
+| Base gestionada multi-AZ | Esquema, roles, migraciones, ensayos de restore | Marketplace en producción: el Cap. 8 ya dibuja PostgreSQL como *backing service* |
 
-Self-service significa que un equipo de catálogo **crea** el servicio un martes y despliega a *staging* el mismo día, dentro de guardarraíles: regiones permitidas, registries internos, no internet egress libre, secretos en el almacén de la empresa.
+Un volumen persistente no convierte Redis en registro. Una base gestionada no te exime del ensayo de restore: el proveedor guarda copias; **tú** compruebas que el binario y el corte temporal sirven. El mapa de datos viaja igual a las dos opciones. Lo que cambia es el RTO alcanzable y quién ejecuta el failover.
 
-Lo que no es self-service: un formulario que abre un ticket de tres semanas. Lo que tampoco es: libertad total para que cada equipo invente su runtime. El IDP **reduce carga cognitiva** (Team Topologies: equipo de plataforma que habilita equipos alineados al flujo). El gobierno vive en la plantilla y en las políticas, no en un comité que revisa cada YAML.
+No metas el ERP en un StatefulSet “para unificar”. El legado maestro sigue fuera (Capítulo 14).
 
-### Producto, no proyecto
+### Puente al Capítulo 14: legado maestro
 
-Una IDP tiene usuarios, *backlog*, SLOs (tiempo hasta el primer *deploy*, adopción del *golden path*) y soporte. Si nadie mide, el portal se pudre y los equipos copian un repo de 2022. Aquí es donde se **industrializa** serverless vs contenedor vs edge: el debate ocurre una vez por plantilla y se revisa por ADR cuando cambian cuotas, precios o incidentes.
+`stock_snapshots` existe porque el ERP es maestro y es lento o frágil. Hasta que el Capítulo 14 evalúe otro dueño: no restaures el ERP desde dumps del marketplace; checkout no escribe existencias fuera del contrato de reserva; el snapshot no se promociona a registro “porque el SOAP falló el viernes”. El strangler podrá mover **lecturas** de stock; las **reservas** siguen el contrato del maestro. El mapa muestra esa asimetría.
 
-Mini-ADR de ejemplo:
+### Gobierno ligero del mapa
 
-- *Contexto*: 9 equipos, 40 servicios, 3 formas distintas de desplegar funciones, cold starts en checkout por experimentos no gobernados.
-- *Decisión*: dos golden paths oficiales (HTTP contenedor, evento FaaS); edge solo vía plantilla de *frontend platform*; prohibido FaaS síncrono en el camino de pago.
-- *Alternativas*: dejar libertad total (caos operativo); todo en Kubernetes (encarece los webhooks esporádicos).
-- *Consecuencias*: menos flexibilidad puntual; p99 de checkout más predecible; el equipo de plataforma mantiene dos runtimes, no doce.
-- *Estado*: aceptada.
+El mapa vive junto a las ADR (Capítulo 2). Cambia si aparece un store, si se extrae pagos, si se revisa el TTL de ADR-012 o si un ensayo de restore obliga a mover el RPO. Un test de arquitectura puede fallar si un módulo importa el adaptador SQL de otro; el mapa explica esa regla a quien no lee el CI.
 
-## 5. Cuándo serverless y cuándo contenedor
+### Anti-patrones que el mapa debe hacer visibles
 
-Esta es la pregunta que el laboratorio pide clasificar. No se responde con “somos una empresa cloud-native”. Se responde con **atributos de calidad, forma de carga, estado y ecosistema**.
-
-### Criterios de decisión
-
-| Pregunta | Inclina a FaaS / BaaS | Inclina a contenedor (Cap. 6) | Inclina a edge |
-|----------|----------------------|-------------------------------|----------------|
-| ¿La carga es irregular o con valles profundos? | Sí | Carga alta y plana | Tráfico de lectura global |
-| ¿La unidad de trabajo cabe en segundos o pocos minutos? | Sí | Jobs largos, *streaming*, *websocket* | Microtareas de petición |
-| ¿El p99 de arranque importa al usuario? | Solo si hay instancias calientes | Sí, procesos largos | Runtimes de isolate suelen arrancar rápido |
-| ¿Necesitas estado local, GPU, kernel, sidecar complejo? | No | Sí | No |
-| ¿El runtime del proveedor basta (lenguaje, VPC, GPU)? | Sí | Imagen y sidecars propios | Casi nunca GPU/VPC |
-| ¿El coste a régimen es GB-segundo o réplica? | Spiky | Estable | Ancho de banda y *compute* de PoP |
-
-El marketplace mezcla los tres: ficha y banner en edge; búsqueda, checkout y chat en contenedor caliente; webhooks, miniaturas y *fan-out* en FaaS; comisiones en *batch*. Eso es **heterogeneidad justificada**, no incoherencia. Patrones estables: contenedor en el núcleo y FaaS en los radios (eventos); edge delante y origen detrás; nunca el borde como fuente de verdad del pedido. Anti-patrón: “migrar todo a funciones” y acabar en un *distributed monolith* de 200 *handlers* con cold starts en cadena. El simétrico: “nada de serverless” con workers de imagen al 2 % de CPU.
-
-## 6. Operar serverless: eventos, seguridad y observabilidad
-
-El runtime cambia; las obligaciones no. Una función es un **despliegue independiente** (Cap. 3) con un contrato de evento (Cap. 4) y una superficie de API (Cap. 5). La operación debe tratarla como servicio, no como *script*.
-
-### Composición y fallos
-
-Las funciones se componen con colas, *buses* y orquestadores. Encadenar síncronamente función A → B → C replica el peor acoplamiento de un monolito, con timeouts multiplicados y triple cold start. Prefiere:
-
-- Un **orquestador** (máquina de estados) cuando el flujo es de negocio (pago → reserva → factura).
-- Una **coreografía** por eventos cuando los consumidores son independientes (indexar búsqueda, generar miniatura, avisar al vendedor).
-- **Idempotencia** en todos los consumidores: el proveedor reintenta.
-
-Si el indexador falla, el pago no debe revertirse. Si el webhook se reintenta, pedidos no debe cobrar dos veces. Esos invariantes son arquitectura; el logo del FaaS es irrelevante.
-
-### Seguridad y señales (puentes a los Capítulos 9 y 10)
-
-Identidad por función con *least privilege*; secretos en almacén; camino privado al origen de pedidos (el cold start de VPC se mitiga con instancias calientes o proxy, no abriendo la BD); URL autenticadas, no un `Function URL` público sin gobierno; *lockfile* auditado como en cualquier contenedor.
-
-Mínimo de señales: invocaciones, errores, throttles, duración p50/p95/p99, concurrencia, cold starts, `trace id` de borde a pedidos, logs con `orderId`/`eventId` (sin cuerpos de tarjeta), y **coste** (GB-segundo por *golden path*). Sin eso el cold start es anécdota, no dato.
-
-## 7. El marketplace como mapa de runtimes
-
-El mapa no es una lista de productos de un hiperescalador. **Borde:** home, fichas, imágenes, *flags* de UI, WAF. **FaaS:** webhooks, correo, miniaturas, validación de CSV en *object storage*. **Contenedores:** escritura de catálogo, carrito, checkout, reserva de stock, búsqueda, backoffice. **BaaS:** identidad y push, nunca el libro de pedidos.
-
-Se revisa cuando cambia un atributo de calidad: un checkout global no se “pone en el borde”; se replican lecturas y el stock sigue teniendo un líder. Un vídeo de 2 GB sale de FaaS y entra en un *job*. La IDP evita que un equipo nuevo descubra este mapa por Slack: el *golden path* ya trae zona, SLO, techo de concurrencia y presupuesto de GB-segundo.
+Una caja “BD marketplace” sin dueños, Redis como cilindro de registro, el índice escribiendo en `listings`, un dump nocturno como único backup de `orders`, un JOIN de checkout al ERP, o un restore de pedidos sin `payment_attempts`. Si tu dibujo permite cualquiera de esas lecturas, corrígelo antes del laboratorio.
 
 ## Resumen del capítulo
 
-1. Serverless transfiere operación de servidores al proveedor; no transfiere diseño, seguridad ni límites. FaaS, BaaS y contenedores bajo demanda no son el mismo modelo.
-2. El **cold start** es el coste de escalar a cero. Se mitiga con paquete pequeño, runtime adecuado, instancias calientes o sacando el camino síncrono a un proceso estable.
-3. Los **límites** (timeout, memoria, payload, concurrencia, conexiones) son requisitos de arquitectura. Un webhook no es un *batch* de 40 minutos.
-4. El **coste por invocación** gana en carga irregular y pierde en régimen alto y estable; hay que contar reintentos, logs y gateway.
-5. El **borde** recorta RTT y descarga al origen; introduce consistencia por TTL y restricciones de runtime. No es el sitio del pago.
-6. Una **IDP** industrializa golden paths y self-service. Sin adopción medida, es un portal muerto; sin guardarraíles, es un caos de runtimes.
-7. La decisión serverless vs contenedor se hace por **forma de carga, estado, p99, ecosistema y coste a régimen**, no por moda. El marketplace es heterogéneo a propósito.
-8. Operar funciones exige idempotencia, privilegio mínimo y las mismas señales (latencia, errores, throttles, coste) que un servicio del Capítulo 6, como puente al 10.
+1. Los datos son decisión arquitectónica: dueño, frescura, restore y reconstrucción; el ORM es un adaptador.
+2. Cada store de registro tiene **un dueño de escritura**; `listings`, `orders`, `payment_attempts`, `stock_snapshots` y `shipments` no se comparten.
+3. `stock_snapshots` es caché; el ERP sigue maestro de existencias (Capítulos 1, 4 y 14).
+4. Un modelo canónico `Product` miente entre contextos; se **traduce** en el borde o se **copia** con frescura declarada.
+5. Las migraciones compatibles siguen **expand/contract**; columnas nuevas nullable, lectores tolerantes, contract en un release posterior.
+6. Redis (ADR-012, TTL 60 s) y el índice de búsqueda son proyecciones; el checkout no cobra desde la caché.
+7. La réplica de lectura descarga al primario y acepta lag; no sustituye al backup.
+8. RPO/RTO se escriben por store; un backup sin **ensayo de restore** no cuenta.
+9. Las proyecciones usan outbox, **inbox** y versión del dueño; PACELC separa listado (L) y cobro (C).
+10. El mapa de datos fija unidades de restore (pedidos con pagos), reconstruye caché e índice, y deja el legado fuera; el Capítulo 8 elegirá volumen o base gestionada.
 
 ## Preguntas de repaso
 
-1. ¿En qué se diferencia FaaS de BaaS en términos de quién escribe la lógica y quién posee el modelo de datos?
-2. Explica el cold start con las fases frío / init / caliente. ¿Para qué camino del marketplace lo aceptarías y para cuál no?
-3. Un equipo pone un pool de PostgreSQL dentro del *handler*. ¿Qué límite aparece en el origen y qué alternativa de diseño usarías?
-4. Calcula en orden de magnitud por qué 8 s de espera síncrona dentro de una función destruyen el modelo de coste y el de concurrencia.
-5. ¿Qué atributo de calidad mejora un CDN y cuál empeora si la *cache key* incluye el `userId`?
-6. Nombra dos tareas que encajan en una función de borde y dos que no, usando el checkout como contrapunto.
-7. ¿Qué es un *golden path* y cómo evita que doce equipos reinventen el despliegue de webhooks?
-8. Formula tres preguntas de la tabla de la sección 5 para decidir si el procesado de imágenes del vendedor va a FaaS o a un *job* en contenedor.
-9. ¿Por qué encadenar tres funciones síncronas es peor, en timeouts y cold starts, que un evento más un consumidor idempotente?
-10. ¿Qué métricas mínimas pediría una IDP para saber si el *golden path* FaaS está sano (técnicamente y en coste)?
+1. ¿Por qué “elegir PostgreSQL” no es todavía una arquitectura de datos para el marketplace?
+2. Catálogo y un importador CSV escriben `listings`. ¿Qué regla del Capítulo 4 se rompe y qué incidente de precio puede aparecer?
+3. ¿Por qué `stock_snapshots` tiene un escritor local y aun así no es sistema de registro?
+4. Nombra tres contextos del marketplace y qué significa “producto” en cada uno. ¿Qué miente un `Product` único?
+5. Quieres añadir `sale_price_cents`. ¿Por qué no haces `RENAME` de `price_cents` en el mismo despliegue?
+6. ADR-012 pone TTL 60 s. ¿Qué ocurre si alguien lo sube a 24 h para mejorar el hit ratio, y por qué el checkout no lee Redis?
+7. Tienes réplica síncrona y ningún backup ensayado. ¿Qué fallo de datos sigues sin cubrir?
+8. Tras pagar, “Mis pedidos” lee una réplica y no muestra el pedido. ¿Qué táctica de *read-your-writes* aplicarías?
+9. El proyector de búsqueda recibe dos veces `ListingUpdated` v17. ¿Qué hace el inbox y para qué sirve la versión del documento?
+10. ¿Por qué `orders` y `payment_attempts` forman una unidad de restore, y por qué el ERP no entra en esa unidad?
 
-## Laboratorio práctico: clasificar capacidades del marketplace
+## Laboratorio práctico: mapa de datos
 
-**Objetivo**: partir un marketplace B2C en runtimes (serverless / contenedor / edge) con criterios explícitos, no con preferencia de equipo. Usa el mismo dominio del Capítulo 1: compradores, vendedores externos, soporte y pasarela de pago.
+**Objetivo:** inventariar los stores del marketplace B2C (o de un sistema equivalente), asignar dueños de escritura, declarar TTL y frescura, diseñar una migración compatible, ensayar el restore de un store y registrar una mini-ADR.
 
 ### Pasos
 
-1. **Inventario de capacidades**  
-   Lista al menos ocho: ficha de producto, listado/búsqueda, carrito, checkout, webhook de pago, procesado de imagen, notificaciones, chat de soporte, conciliación de comisiones, banner geo de home (elige ocho o más).
+1. **Inventario de stores**  
+   Lista cada almacén: PostgreSQL (o esquemas), Redis, índice, object storage, ERP u otro legado, colas si retienen hechos. Para cada uno: ¿registro, proyección, caché o backup?
 
-2. **Clasificación**  
-   Para cada capacidad, elige **una** zona primaria: *edge*, *FaaS/BaaS* o *contenedor*. Escribe una frase con el criterio dominante (carga, estado, p99, tamaño de payload, consistencia).
+2. **Dueño de escritura**  
+   Tabla con store, dueño, lectores y un escritor ilegal que rechazarías en revisión. Incluye `listings`, `orders`, `payment_attempts`, `stock_snapshots` y `shipments`. Marca el ERP como maestro externo.
 
-3. **Excepciones y híbridos**  
-   Marca al menos dos capacidades que usen dos zonas (por ejemplo: ficha en edge + API de precio en región). Nombra el dato que **no** puede cachearse.
+3. **TTL y frescura**  
+   Para Redis, índice, réplica y `stock_snapshots`: retraso máximo aceptable, mecanismo (TTL, invalidación, lag) y qué lectura **no** usa esa copia (cobro, reserva).
 
-4. **Límites y coste**  
-   Elige una capacidad FaaS y estima orden de magnitud: invocaciones/mes, memoria, duración, riesgo de cold start, techo de concurrencia en un flash sale. Elige una capacidad contenedor y explica por qué el GB-segundo perdería.
+4. **Migración de una columna**  
+   Elige un cambio real (`sale_price_cents`, `promised_delivery_date` en `orders`, u otro). Escribe expand, backfill, lectura tolerante y contract. Nombra los lectores que no deben romperse.
 
-5. **Golden path**  
-   Propón tres plantillas de IDP (nombres y *defaults*: timeout, SLO, telemetría). Di cuál está prohibida en el camino de pago.
+5. **Backup y restore de un store**  
+   Elige la unidad dinero+pedido o catálogo. Escribe RPO, RTO, retención y los pasos del ensayo (entorno aislado, pedido de prueba, tiempo medido). Di qué se reconstruye después (Redis, índice, snapshots).
 
-6. **Mini-ADR de runtime y coste**  
-   Elige **una** capacidad (webhook, búsqueda o checkout). Redacta los cinco campos del [Capítulo 1](capitulo_01.md): runtime elegido, techo (timeout, memoria, réplicas o concurrencia) y **una** métrica de coste (GB-segundo, réplica 24/7 o invocaciones/mes). Alternativa descartada obligatoria.
+6. **Mini-ADR**  
+   Una decisión: por ejemplo “réplica de lectura para soporte, primario para checkout” o “índice OpenSearch como proyección”. Cinco campos del Capítulo 1, alternativa descartada, efecto en PACELC o en RPO.
 
 ### Criterios de autoevaluación
 
-- [ ] Ninguna capacidad crítica de pago tiene cold start en el clic del comprador.
-- [ ] Al menos una capacidad está en edge con TTL y un dato explícitamente no cacheable.
-- [ ] El webhook es FaaS (o equivalente a escala a cero) e **idempotente**.
-- [ ] Hay un *batch* o job largo que **no** es una sola función de 40 minutos.
-- [ ] Cada elección cita un criterio de la sección 5 (no “nos gusta Kubernetes”).
-- [ ] Las tres plantillas de IDP tienen un default de observabilidad y un techo (timeout o réplicas).
-- [ ] La mini-ADR fija runtime, un límite operativo y una métrica de coste.
+- [ ] Ningún store de registro tiene dos dueños de escritura.
+- [ ] Redis y el índice están marcados como reconstruibles; el checkout no cobra desde ellos.
+- [ ] `stock_snapshots` no aparece como maestro; el ERP no se restaura desde el marketplace.
+- [ ] La migración no empieza por `DROP` ni por `RENAME` en un solo paso.
+- [ ] Hay RPO/RTO escritos y un ensayo de restore, no solo “hay snapshots”.
+- [ ] La unidad de restore de pedidos incluye `payment_attempts`.
+- [ ] La mini-ADR nombra una alternativa descartada y un trade-off de frescura o de recuperación.
 
-Entrega sugerida: tabla en el cuaderno más un diagrama Mermaid de zonas (borde / región FaaS / región contenedor / origen).
+Entrega sugerida: `imagenes/lab07-mapa-datos.md` con la tabla de stores, un Mermaid de dueños (puedes partir de la figura 7.1), el SQL conceptual de la migración y la mini-ADR.
 
-### Ejemplo trabajado (referencia breve)
+### Ejemplo A — Marketplace B2C (referencia)
 
-**Contexto**: marketplace B2C con vendedores que suben fotos y un pico 11.11 en checkout.
+**Inventario:** PostgreSQL con esquemas `catalog`, `checkout`, `payments`, `shipping`; Redis de listados; índice de búsqueda; bucket de medios; ERP de stock detrás de ACL; cola/log de eventos.
 
-| Capacidad | Zona primaria | Criterio dominante |
-|-----------|---------------|--------------------|
-| Ficha HTML e imagen | Edge | Lectura global, TTL 60 s, precio promocional puede retrasarse |
-| Búsqueda | Contenedor | Índice en memoria, p95 estable, sin arranque por consulta |
-| Checkout | Contenedor | p99 y consistencia de stock; instancias calientes |
-| Webhook de pasarela | FaaS | Evento irregular, segundos, idempotencia por `eventId` |
-| Miniaturas | FaaS | Ráfaga al publicar SKU, payload en *object storage* |
-| Chat de soporte | Contenedor | Websocket y sesión larga |
-| Banner geo | Edge | Variación grosera (pais), no `userId` en la *cache key* |
-| Comisiones nocturnas | Contenedor *batch* | 70 minutos de cruce contable; no cabe en timeout FaaS |
+**Dueños:** catálogo → `listings`; checkout → `orders`; pagos → `payment_attempts`; adaptador → `stock_snapshots`; envíos → `shipments`. Checkout guarda `listing_id` opaco y snapshots de línea. Reserva de stock: contrato hacia el ERP, no UPDATE del snapshot.
 
-```mermaid
-flowchart LR
-  subgraph borde [Borde]
-    ficha[Ficha e imagen]
-    banner[Banner geo]
-  end
-  subgraph faas [Region FaaS]
-    hook[Webhook pago]
-    thumbs[Miniaturas]
-  end
-  subgraph k8s [Region contenedor]
-    search[Busqueda]
-    checkout[Checkout]
-    batch[Comisiones]
-  end
-  subgraph origen [Origen]
-    db[(Pedidos y stock)]
-  end
-  ficha --> search
-  hook --> checkout
-  checkout --> db
-  batch --> db
-```
+**TTL / frescura:** Redis 60 s + invalidación (ADR-012); índice con lag objetivo menor que 10 s en horario normal; réplica de lectura para soporte con aviso “datos de hace unos segundos”; snapshot de stock refrescado cada 30–60 s y nunca usado como única prueba en `placeOrder`.
 
-**Coste (webhook)**: ~2e6 invocaciones/mes × 512 MB × 200 ms: línea barata frente a una réplica 24/7. **Coste (búsqueda)**: 3 000 qps durante 12 h; FaaS perdería en GB-segundo, gateway y cold start. **IDP**: plantillas `edge-static`, `event-function` (timeout 10 s, DLQ, sin VPC salvo excepción), `http-service` (mínimo 2 réplicas en checkout). Prohibido: `event-function` síncrono detrás del botón pagar.
+**Migración:** expand `sale_price_cents` nullable; BFF usa `COALESCE`; backfill por lotes; evento `ListingPublished` mantiene `price` efectivo; contract de `price_cents` en un release posterior.
 
-```yaml
-# Plantilla IDP event-function (defaults, no un producto)
-id: event-function
-runtime: faas
-defaults:
-  timeoutSeconds: 10
-  memoryMb: 512
-  concurrencyCeiling: 100
-  dlq: true
-  tracing: otel
-forbiddenIn:
-  - checkout.syncPath
-costMetric: gbSecondsPerMonth
-```
+**Restore:** RPO 5 min y RTO 1 h para la unidad `orders` + `payment_attempts` + outboxes. Ensayo mensual en cuenta aislada. Redis e índice se reconstruyen. El ERP no forma parte del restore.
 
-**Mini-ADR (webhook de pasarela):** *Contexto*: picos irregulares, idempotencia por `eventId`, no hay SLO de p95 en el clic. *Decisión*: FaaS `event-function`, 512 MB, 10 s, DLQ. *Alternativa*: Deployment 24/7 (paga ocio). *Consecuencias*: cold start aceptable; techo de concurrencia en 11.11. *Estado*: aceptada.
+**Mini-ADR:** *Contexto:* soporte lanza informes pesados y el primario de pedidos sube p95. *Decisión:* réplica de lectura solo para soporte y “mis pedidos” con *read-your-writes* al primario durante 5 s tras `placeOrder`. *Alternativa descartada:* leer siempre la réplica (el comprador no ve el pedido). *Consecuencias:* lag aceptado en soporte; checkout sigue en primario. *Estado:* aceptada.
 
-Sustituye números por los de tu pico real o por un pico hipotético documentado (fuente, estímulo, medida, como en el Capítulo 1).
+### Ejemplo B — Banca minorista (mismos artefactos)
+
+El dominio cambia; el mapa no. Un banco minorista tiene **cuentas**, **movimientos**, **scoring batch** y **caché de saldo**.
+
+| Store | Dueño | Registro | Frescura | Restore |
+|-------|-------|----------|----------|---------|
+| `accounts` | Core de cuentas | Sí | Primario | Unidad con movimientos del mismo corte |
+| `ledger_entries` | Core de movimientos | Sí | Primario; invariante de saldo | Junto con `accounts` |
+| Scoring batch | Riesgos | Sí para la puntuación del día | Horas | Reejecutar el batch si el origen está |
+| Caché de saldo | Canal digital | No | TTL corto (p. ej. 5–15 s) | Se reconstruye del core |
+| Réplica de lectura | Core | No | Lag de segundos | No sustituye backup |
+
+**Dueño de escritura:** solo el core inserta movimientos. El canal móvil **no** hace `UPDATE accounts SET balance`. El scoring **lee** y escribe su propio store de puntuaciones; no corrige el ledger.
+
+**TTL / frescura:** la app puede mostrar saldo cacheado unos segundos; una transferencia **autoriza** contra el core. PACELC: consulta de saldo en home elige L; cargo en cuenta elige C.
+
+**Migración:** añadir `accounts.iban_normalized` nullable; backfill; lecturas con COALESCE; contract del campo viejo cuando los extractos ya lo usan.
+
+**Restore:** RPO de minutos en ledger; ensayo que comprueba que la suma de movimientos cuadra con el saldo de una cuenta de prueba. La caché de saldo se invalida entera tras el restore.
+
+**Mini-ADR:** *Decisión:* caché de saldo en el canal con TTL 10 s; autorización de transferencia sin caché. *Alternativa:* leer siempre el core (p95 de home inaceptable en pico de nómina). *Consecuencias:* el cliente puede ver un saldo de hace 10 s; no puede gastar de más por esa caché.
+
+Los artefactos son los mismos: inventario, dueño, frescura, expand/contract, restore ensayado, ADR. Cambia el invariante (partida doble frente a “no vender de más”).
+
+### Ejemplo C — Anti-ejemplo: una sola BD “marketplace”
+
+**Qué no entregar:** un diagrama con un cilindro “PostgreSQL marketplace”; todas las tablas con JOIN (`orders` ⨝ `listings` ⨝ `stock` ⨝ `payments` ⨝ `erp_mirror`); Redis ausente o dibujado como “la base rápida”; índice alimentado con un cron que hace `SELECT *`; dump nocturno como único backup; RPO “hasta ayer”; ningún dueño; el ERP copiado a una tabla `stock` que checkout actualiza; restore “levantar el dump en el mismo servidor”.
+
+**Por qué falla:** dos escritores (API, cron, soporte); modelo canónico mentiroso; restore que pierde un día de cobros; caché inexistente o sin TTL; búsqueda que tumba el primario; legado degradado a espejo escribible.
+
+**Cómo corregirlo:**
+
+1. Partir esquemas y dueños como en el ejemplo A.
+2. Sacar el espejo escribible del ERP; dejar ACL + `stock_snapshots` de solo lectura local.
+3. Prohibir JOIN de checkout a `listings`; snapshots en `order_lines`.
+4. Poner Redis con TTL 60 s e índice como proyección con outbox e inbox.
+5. Sustituir el dump nocturno por backup continuo de la unidad dinero+pedido y un ensayo de restore.
+6. Escribir RPO/RTO y la mini-ADR de réplica frente a primario.
+7. Dejar el ERP fuera de la unidad de restore del marketplace.
+
+Si el entregable cabe en “tenemos una base y un cron”, no has hecho el laboratorio.
 
 ## Glosario
 
 | Término | Definición breve |
 |---------|------------------|
-| **BaaS** | Backend como servicio: auth, archivos, notificaciones u otros *commodities* gestionados por un proveedor. |
-| **Cold start** | Latencia extra de la primera invocación cuando no hay *sandbox* caliente. |
-| **Concurrencia (FaaS)** | Número de ejecuciones simultáneas; un techo de arquitectura, no solo de cuota. |
-| **CDN** | Red de distribución que cachea y sirve cerca del usuario. |
-| **Edge / borde** | PoP cercano al cliente donde corre caché y, a veces, funciones breves. |
-| **Escala a cero** | Capacidad de no reservar instancias cuando no hay trabajo; origen del cold start. |
-| **FaaS** | Función como servicio: código invocado por evento, facturado por uso. |
-| **GB-segundo** | Unidad de coste: memoria configurada multiplicada por duración facturable. |
-| **Golden path** | Camino por defecto (plantilla + pipeline + políticas) que la plataforma recomienda. |
-| **IDP** | Plataforma interna para desarrolladores: producto que habilita self-service con guardarraíles. |
-| **Idempotencia** | Procesar el mismo evento más de una vez no cambia el resultado de negocio. |
-| **Isolate** | Modelo de aislamiento ligero (p. ej. V8) habitual en algunos runtimes de borde. |
-| **Payload limit** | Tamaño máximo del evento síncrono; empuja artefactos grandes a *object storage*. |
-| **Provisioned concurrency** | Instancias FaaS mantenidas calientes a cambio de dejar el modelo puro de pago por uso. |
-| **Self-service** | El equipo de producto provisiona y despliega sin un ticket de infra por cada servicio. |
-| **Serverless** | Modelo en el que el proveedor opera la capacidad y el cobro se acerca al uso real. |
-| **Stale-while-revalidate** | Servir caché caducada mientras se refresca, priorizando latencia sobre frescura. |
-| **Timeout** | Techo de duración de una invocación; define qué no puede ser una función. |
-| **Vendor lock-in** | Coste de salir de APIs, datos o runtimes de un proveedor. |
-| **Webhook** | HTTP de callback de un sistema externo; candidato clásico a FaaS idempotente. |
+| **Backup** | Copia en el tiempo de un store de registro, usada para recuperar; no es una réplica de consulta. |
+| **Caché** | Copia de lectura con TTL o invalidación; se reconstruye desde el registro. |
+| **Consistencia de lectura** | Garantía de qué versión ve un lector respecto a la última escritura. |
+| **Dueño de escritura** | Único módulo o servicio autorizado a mutar un store de registro. |
+| **Ensayo de restore** | Recuperación real en entorno aislado, con tiempo y punto medidos. |
+| **Expand/contract** | Migración en fases: ampliar, convivir, retirar lo viejo. |
+| **Inbox** | Registro de claves ya procesadas por un consumidor; cierra la entrega al menos una vez. |
+| **Índice de búsqueda** | Proyección optimizada para consulta; no es sistema de registro. |
+| **Lenguaje publicado** | Contrato estable (API o evento) entre contextos, distinto del modelo interno. |
+| **PACELC** | Sin partición, dilema latencia frente a consistencia; con partición, disponibilidad frente a consistencia. |
+| **Proyección** | Modelo de lectura derivado del registro o de eventos. |
+| **Read-your-writes** | El autor de una escritura ve esa escritura en lecturas posteriores. |
+| **Réplica de lectura** | Copia del registro, habitualmente atrasada, para descargar consultas. |
+| **Replicación lógica** | En PostgreSQL, publicación de cambios de tablas hacia un suscriptor. |
+| **RPO** | Tiempo máximo de datos que se acepta perder ante un desastre. |
+| **RTO** | Tiempo máximo aceptable para recuperar un servicio o store. |
+| **Single writer** | Regla de un solo dueño de escritura por dato de registro. |
+| **Sistema de registro** | Store cuya versión gana en caso de discrepancia. |
+| **Snapshot** | Copia puntual (línea de pedido, stock local) con propósito y frescura declarados. |
+| **TTL** | Tiempo de vida de una entrada de caché; política de frescura. |
+| **Unidad de restore** | Stores que deben recuperarse al mismo corte temporal. |
+| **WAL** | Diario de transacciones de PostgreSQL; base del backup continuo y del PITR. |
 
 ## Lecturas recomendadas
 
-- Mike Roberts — ensayos sobre serverless (operación, límites y coste de composición).
-- AWS — *Serverless Lens* del Well-Architected Framework (cuotas y resiliencia; adaptar el proveedor que uses).
-- Matthew Skelton, Manuel Pais — *Team Topologies* (equipo de plataforma y *thinnest viable platform*).
-- Evan Bottcher / Thoughtworks — *platform engineering* y *paved roads*.
-- Ilya Grigorik — *High Performance Browser Networking* (RTT y por qué existe el borde).
-- Tablas de timeout, concurrencia y aislamiento de tu FaaS y tu CDN: son requisitos, no anexos.
+- Martin Fowler — [Evolutionary Database Design](https://martinfowler.com/articles/evodb.html) y notas sobre *Polyglot Persistence* (esquema vivo, varios stores con roles distintos).
+- Martin Kleppmann — *Designing Data-Intensive Applications* (replicación, particionado, transacciones, consistencia de lectura y sistemas derivados).
+- Vaughn Vernon — *Implementing Domain-Driven Design* (bounded contexts, modelos distintos y traducción en el límite).
+- PostgreSQL Global Development Group — [Logical Replication](https://www.postgresql.org/docs/current/logical-replication.html) (publicación y suscripción a alto nivel; no sustituye el backup).
+- Amazon Web Services — [Well-Architected Framework, Reliability Pillar](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html) (backups, recuperación y prácticas de fiabilidad a alto nivel).
 
-**Anterior:** [Capítulo 6](capitulo_06.md) — Arquitectura cloud-native, contenedores y orquestación
+**Anterior:** [Capítulo 6](capitulo_06.md) — APIs, integración y ecosistemas
 
-**Siguiente:** [Capítulo 8](capitulo_08.md) — Arquitecturas para IA, agentes y automatización
+**Siguiente:** [Capítulo 8](capitulo_08.md) — Arquitectura cloud-native, contenedores y orquestación
