@@ -288,7 +288,7 @@ flowchart LR
 
 *Readiness* decide si el pod entra en el Service. *Liveness* decide si el kubelet lo mata. *Startup* cubre arranques lentos (JVM, migraciones de solo lectura). Tres relojes distintos: `periodSeconds`, `timeoutSeconds`, `failureThreshold`. Un *readiness* con `timeoutSeconds: 1` contra PostgreSQL en un pico marca no-ready a pods sanos y deja el Service vacío.
 
-**Readiness mal puesto.** Si *readiness* apunta a `/health/live` y ese handler siempre dice 200, el rolling update mete tráfico en pods que aún no abrieron el pool de BD. Síntoma: 5xx al 20 % durante el *deploy*, pods “Running”. Causa: listo ≠ vivo. Arreglo: *readiness* comprueba pool y, en checkout, ping al primario; *liveness* solo el proceso.
+**Readiness mal puesto.** Si *readiness* apunta a `/health/live` y ese handler siempre dice 200, el rolling update mete tráfico en pods que aún no abrieron el pool de BD. Síntoma: 5xx al 20 % durante el *deploy*, pods “Running”. Causa: listo != vivo. Arreglo: *readiness* comprueba pool y, en checkout, ping al primario; *liveness* solo el proceso.
 
 **Liveness al ERP.** Si *liveness* de checkout o de la ACL llama al inventario legacy, un SOAP lento reinicia pods en cadena. El breaker del Capítulo 1 abre; Kubernetes interpreta el timeout como “proceso muerto”. Síntoma: CrashLoop y ERP aún más saturado. Arreglo: *liveness* local; el ERP entra, como mucho, en *readiness* de la ACL, y checkout degrada (no vender sin reserva).
 

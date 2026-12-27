@@ -302,7 +302,7 @@ sequenceDiagram
   deactivate Facade
 ```
 
-**Umbral de divergencia.** Una divergencia no es “los JSON no son idénticos”. Se define el contrato de comparación: mismo SKU, misma cantidad disponible redondeada a unidad, mismo indicador de “agotado / disponible”, frescura del read model ≤ 60 s. Diferencias de timestamp o de código interno del ERP no cuentan. Umbral didáctico: **divergencia < 0,5 %** de las lecturas piloto, medida en ventanas de 24 h, durante **14 días** seguidos. Un pico de 2 % un martes reinicia el contador de 14 días: no se “promedia” con días buenos para fingir el corte.
+**Umbral de divergencia.** Una divergencia no es “los JSON no son idénticos”. Se define el contrato de comparación: mismo SKU, misma cantidad disponible redondeada a unidad, mismo indicador de “agotado / disponible”, frescura del read model <= 60 s. Diferencias de timestamp o de código interno del ERP no cuentan. Umbral didáctico: **divergencia < 0,5 %** de las lecturas piloto, medida en ventanas de 24 h, durante **14 días** seguidos. Un pico de 2 % un martes reinicia el contador de 14 días: no se “promedia” con días buenos para fingir el corte.
 
 También hay umbral de **servicio**, no solo de igualdad: p95 de `getAvailability` en el piloto < 200 ms; error de infra del facade < 0,2 %; el SLO de checkout (Capítulo 13) no se quema por el experimento. Si el read model es igual al legado pero tarda 800 ms, el dual-run no sale a live.
 
@@ -332,7 +332,7 @@ El comparador no pagina a las 3:00 por cada SKU distinto: agrega. El pager salta
 
 Hasta el retiro, el SOAP sigue parcheado (Capítulo 12). “Ya casi no lo usamos” no es un estado de seguridad.
 
-**Números que el incremento escribe en la ADR.** Piloto: 5 % de SKU. Sombra: 14 días. Divergencia: < 0,5 %. p95 de lectura: < 200 ms. Frescura: ≤ 60 s. Rollback: flag a legado. Reservas: fuera de alcance. Retiro: SOAP fuera de las lecturas cortadas, no fuera del almacén. Si tu catálogo no admite 5 %, elige un vendedor; no elijas “todo el catálogo en sombra un fin de semana”.
+**Números que el incremento escribe en la ADR.** Piloto: 5 % de SKU. Sombra: 14 días. Divergencia: < 0,5 %. p95 de lectura: < 200 ms. Frescura: <= 60 s. Rollback: flag a legado. Reservas: fuera de alcance. Retiro: SOAP fuera de las lecturas cortadas, no fuera del almacén. Si tu catálogo no admite 5 %, elige un vendedor; no elijas “todo el catálogo en sombra un fin de semana”.
 
 Negocio oye: “durante dos semanas el comprador sigue viendo el stock del ERP; comparamos en silencio; si no cuadra, no cortamos”. Operaciones oye: “sombra al 5 %, umbral 0,5 %, flag off, SOAP de solo lectura, mismo `traceId`”. El Capítulo 15 empaqueta esos dos relatos. Aquí el incremento no está hecho hasta que el retiro de lecturas tiene fecha.
 
@@ -497,7 +497,7 @@ El dominio cambia; el método no. Un banco minorista origina **créditos al cons
 
 **Mini-ADR.** Strangler de lecturas de estado y de oferta precalculada; frescura 60 s en “estado de solicitud”; la simulación de cuota puede ir 5 min atrasada si se declara. Se descarta reescribir el ERP en dos trimestres y extraer un microservicio de originación (Capítulo 4: el dolor es la dependencia, no el despliegue). Replatform del conector = incremento 0.
 
-**Incremento de dual-run.** Piloto: **5 %** de solicitudes, las de un producto (préstamo nómina) con mapeo de identificadores ya limpio. Sombra **14 días**: la app sigue viendo el ERP; el read model de estado se compara. Contrato de comparación: mismo estado de negocio (`en_estudio`, `aprobada`, `rechazada`, `desembolsada`), mismo importe aprobado redondeado a céntimo, frescura ≤ 60 s. Umbral: divergencia **< 0,5 %**. Un “aprobada” en el ERP y “en_estudio” en el read model cuenta; un timestamp distinto no. Live del 5 % solo tras 14 días bajo umbral. Rollback: flag a ERP. Quién actúa: originación si 0,5–2 %; guardia si > 2 % o si el SLO de la app se quema (Capítulo 13).
+**Incremento de dual-run.** Piloto: **5 %** de solicitudes, las de un producto (préstamo nómina) con mapeo de identificadores ya limpio. Sombra **14 días**: la app sigue viendo el ERP; el read model de estado se compara. Contrato de comparación: mismo estado de negocio (`en_estudio`, `aprobada`, `rechazada`, `desembolsada`), mismo importe aprobado redondeado a céntimo, frescura <= 60 s. Umbral: divergencia **< 0,5 %**. Un “aprobada” en el ERP y “en_estudio” en el read model cuenta; un timestamp distinto no. Live del 5 % solo tras 14 días bajo umbral. Rollback: flag a ERP. Quién actúa: originación si 0,5–2 %; guardia si > 2 % o si el SLO de la app se quema (Capítulo 13).
 
 **Retiro.** El SOAP o el API propietario del ERP sale de las **lecturas** del producto piloto. El desembolso y el alta de expediente siguen en el legado. No se apaga el ERP. C4: el ERP sigue como sistema externo; el canal ya no lo consulta en ese producto.
 

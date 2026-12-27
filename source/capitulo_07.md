@@ -451,9 +451,9 @@ Redis y el índice **pueden** respaldarse para acortar el tiempo de reconstrucci
 
 | Store | RPO orientativo | RTO orientativo | Comentario |
 |-------|-----------------|-----------------|------------|
-| `orders` + `payment_attempts` | ≤ 1–5 min | ≤ 1 h | Deben volver **juntos** (sección 8) |
-| `listings` | ≤ 15 min | ≤ 2 h | La tienda puede degradar búsqueda |
-| `shipments` | ≤ 15 min | ≤ 4 h | El pedido pagado ya existe |
+| `orders` + `payment_attempts` | <= 1–5 min | <= 1 h | Deben volver **juntos** (sección 8) |
+| `listings` | <= 15 min | <= 2 h | La tienda puede degradar búsqueda |
+| `shipments` | <= 15 min | <= 4 h | El pedido pagado ya existe |
 | Redis / índice | N/A (reconstrucción) | Minutos a horas | Tras restore del registro |
 | ERP | Lo define el legado | Lo define el legado | Contrato y degradación (Cap. 5) |
 
@@ -831,7 +831,7 @@ Los artefactos son los mismos: inventario, dueño, frescura, expand/contract, re
 
 ### Ejemplo C — Anti-ejemplo: una sola BD “marketplace”
 
-**Qué no entregar:** un diagrama con un cilindro “PostgreSQL marketplace”; todas las tablas con JOIN (`orders` ⨝ `listings` ⨝ `stock` ⨝ `payments` ⨝ `erp_mirror`); Redis ausente o dibujado como “la base rápida”; índice alimentado con un cron que hace `SELECT *`; dump nocturno como único backup; RPO “hasta ayer”; ningún dueño; el ERP copiado a una tabla `stock` que checkout actualiza; restore “levantar el dump en el mismo servidor”.
+**Qué no entregar:** un diagrama con un cilindro “PostgreSQL marketplace”; todas las tablas con JOIN (`orders` JOIN `listings` JOIN `stock` JOIN `payments` JOIN `erp_mirror`); Redis ausente o dibujado como “la base rápida”; índice alimentado con un cron que hace `SELECT *`; dump nocturno como único backup; RPO “hasta ayer”; ningún dueño; el ERP copiado a una tabla `stock` que checkout actualiza; restore “levantar el dump en el mismo servidor”.
 
 **Por qué falla:** dos escritores (API, cron, soporte); modelo canónico mentiroso; restore que pierde un día de cobros; caché inexistente o sin TTL; búsqueda que tumba el primario; legado degradado a espejo escribible.
 

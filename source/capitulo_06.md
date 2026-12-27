@@ -780,7 +780,7 @@ El dominio: una red de clínicas ofrece **teleconsulta**. Actores: paciente (app
 |-----|-----------|--------|---------|-------------|
 | Appointments | BFF, interno | REST | `/v1` | Huecos, reserva, cancelación |
 | BFF móvil | App paciente | REST recortado | acoplado a la app | Agrega cita + copago + sala |
-| HIS ACL | Interno | REST hacia dentro | interno | Traduce `slotId` HIS ↔ hueco propio |
+| HIS ACL | Interno | REST hacia dentro | interno | Traduce `slotId` HIS <-> hueco propio |
 | Copago | App + webhook | REST + webhook | `/v1` | Pasarela; no PAN |
 | Clinical notes | Portal médico | REST | interno | No sale por el BFF del paciente |
 

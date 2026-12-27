@@ -251,7 +251,7 @@ Defaults didácticos (ajustar a la cuota real y al SLO del Capítulo 10):
 
 | Default | Valor del *golden path* | Qué evita | Excepción escrita |
 |---------|-------------------------|-----------|-------------------|
-| `timeoutSeconds` | 10 | Webhook convertido en *batch*; espera síncrona a un SOAP | Job corto documentado ≤ 60 s, nunca en el clic de pagar |
+| `timeoutSeconds` | 10 | Webhook convertido en *batch*; espera síncrona a un SOAP | Job corto documentado <= 60 s, nunca en el clic de pagar |
 | `memoryMb` | 512 | CPU implícita insuficiente; timeouts opacos | 1 024 MB si el perfil de CPU lo justifica y el GB-segundo cabe |
 | `slo.handlerP95Ms` | 800 en caliente | Función “correcta” que tarda 4 s | Webhook puede aceptar p95 frío < 2 000 ms |
 | `slo.errorRate` | < 0,5 % en 30 días | Reintentos silenciosos | Pico 11.11 con presupuesto de error acordado |

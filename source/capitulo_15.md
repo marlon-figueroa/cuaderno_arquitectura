@@ -592,6 +592,21 @@ Señal de que el paquete está vivo: cada trimestre se sustituye al menos una AD
 | **Tool (agente)** | Capacidad acotada que un orquestador de IA puede invocar (leer pedido, no reembolsar). |
 | **Outbox** | Tabla transaccional de eventos a publicar; evita doble escritura pedido/broker (Capítulo 5). |
 | **Consistencia eventual** | Los réplicas o consumidores convergen; la UI debe decir qué aún no es definitivo. |
+| **Bounded context** | Límite de lenguaje y modelo; lo que el Capítulo 3 dibuja antes de extraer un servicio. |
+| **Agregado** | Cluster de entidades con invariantes; un solo escritor por transacción de negocio. |
+| **Puerto / adaptador** | El dominio habla un puerto; SQL, HTTP y la pasarela son adaptadores (hexagonal). |
+| **Dueño de escritura** | Un solo módulo o servicio puede escribir un almacén; los demás leen o proyectan (Capítulo 7). |
+| **Proyección** | Modelo de lectura derivado de hechos; no es el sistema de registro. |
+| **Presupuesto de latencia** | Reparto del p95 entre dependencias del camino crítico (Capítulo 10). |
+| **FinOps ligero** | Coste por pedido pagado o por búsqueda, con techo en el pico; no un departamento aparte. |
+| **Dual-run** | Sombra o tráfico partido entre legado y nuevo hasta un umbral de divergencia (Capítulo 14). |
+| **HITL** | Humano en el bucle: el modelo propone, una persona autoriza escrituras de dinero o PII. |
+| **Fitness function** | Señal automática de que una decisión sigue vigente (hit ratio, JWT, p95). |
+| **Golden path** | Plantilla de IDP con defaults de timeout, SLO y telemetría; el checkout no usa cualquier runtime. |
+
+```{=latex}
+\newpage
+```
 
 ## Lecturas recomendadas
 

@@ -579,7 +579,7 @@ flowchart LR
 
 **Inventario (extracto).** IBAN propio: contrato, vida de la cuenta. IBAN destino de una orden: contrato, retención de la transferencia + plazo de disputa. Saldo: no va a logs. Logs: 30 días, IBAN enmascarado. Evento `TransferPosted`: ids, importe, estado; sin documento de identidad.
 
-**Identidad.** Cliente ≠ operador de oficina ≠ `service:transfer-engine` ≠ job de extractos. El motor puede `ledger:Post`; extractos solo lee. Zero trust: el core rechaza un cargo que no venga del motor, aunque el paquete esté en la red interna.
+**Identidad.** Cliente != operador de oficina != `service:transfer-engine` != job de extractos. El motor puede `ledger:Post`; extractos solo lee. Zero trust: el core rechaza un cargo que no venga del motor, aunque el paquete esté en la red interna.
 
 **Qué sí entregar.** Diagrama con límites, ocho filas STRIDE de **transferencias**, inventario con TTL, identidades separadas, párrafo de que el banco no guarda secretos de canal en git, y evidencia de rotación de la clave del procesador. Solo defensa: controles, no pruebas de intrusión.
 

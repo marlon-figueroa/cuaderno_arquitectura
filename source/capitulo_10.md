@@ -627,7 +627,7 @@ El precalentado cubre el otro extremo: el HPA reacciona tarde a una cresta anunc
 ### Criterios de autoevaluación
 
 - [ ] Los cuatro escenarios tienen medida en percentil y error, no solo “pico alto”.
-- [ ] El presupuesto de checkout suma ≤ 800 ms en p95 e incluye la pasarela como tramo.
+- [ ] El presupuesto de checkout suma <= 800 ms en p95 e incluye la pasarela como tramo.
 - [ ] Catálogo y checkout tienen HPA con mínimo, máximo y métrica distinta.
 - [ ] Hay un techo de origen que el HPA no puede saltarse.
 - [ ] El coste unitario (pedido y búsqueda) está calculado, aunque sea orden de magnitud.
