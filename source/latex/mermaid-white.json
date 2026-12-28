@@ -1,0 +1,34 @@
+{
+  "theme": "base",
+  "themeVariables": {
+    "fontFamily": "Calibri, Arial, sans-serif",
+    "fontSize": "16px",
+    "background": "#ffffff",
+    "primaryColor": "#ffffff",
+    "primaryTextColor": "#0A2540",
+    "primaryBorderColor": "#0A2540",
+    "secondaryColor": "#ffffff",
+    "secondaryTextColor": "#0A2540",
+    "secondaryBorderColor": "#0A2540",
+    "tertiaryColor": "#ffffff",
+    "tertiaryTextColor": "#0A2540",
+    "tertiaryBorderColor": "#0A2540",
+    "lineColor": "#0A2540",
+    "textColor": "#0A2540",
+    "mainBkg": "#ffffff",
+    "nodeBorder": "#0A2540",
+    "clusterBkg": "#ffffff",
+    "clusterBorder": "#0A2540",
+    "titleColor": "#0A2540",
+    "edgeLabelBackground": "#ffffff",
+    "nodeTextColor": "#0A2540",
+    "labelBackground": "#ffffff"
+  },
+  "flowchart": {
+    "useMaxWidth": false,
+    "nodeSpacing": 56,
+    "rankSpacing": 64,
+    "padding": 20
+  },
+  "themeCSS": "svg{background-color:#ffffff!important}.node rect,.node polygon,.node circle,.node ellipse,.node path,.label-container,.cluster rect{fill:#ffffff!important;stroke:#0A2540!important;stroke-width:1.5px!important}.node .label,.nodeLabel,.label text,span,text{fill:#0A2540!important}.edgePath .path,.flowchart-link,path.flowchart-link{stroke:#0A2540!important;stroke-width:1.5px!important}.arrowheadPath,marker path,#arrowhead path,.marker{fill:#0A2540!important;stroke:#0A2540!important}.edgeLabel rect{fill:#ffffff!important}.edgeLabel span,.edgeLabel text{fill:#0A2540!important}"
+}

@@ -58,6 +58,63 @@
 \usepackage{caption}
 \captionsetup{font=small,labelfont=bf}
 
+\usepackage{array}
+\setlength{\tabcolsep}{3.5pt}
+
+% Evita que figuras, tablas y bloques se salgan de la página:
+% si no caben en el espacio restante, pasan enteros a la siguiente.
+\makeatletter
+\newcommand{\cuadernoNeedspace}[1]{%
+  \par
+  \ifdim\pagegoal=\maxdimen
+  \else
+    \dimen@=\pagegoal
+    \advance\dimen@ by -\pagetotal
+    \ifdim\dimen@<#1\relax
+      \ifdim\pagetotal>\baselineskip
+        \newpage
+      \fi
+    \fi
+  \fi
+}
+\newsavebox{\cuadernoFigBox}
+\AtBeginDocument{%
+  \renewenvironment{figure}[1][]{%
+    \par
+    \def\@captype{figure}%
+    \begin{lrbox}{\cuadernoFigBox}%
+    \begin{minipage}{\linewidth}%
+    \centering
+  }{%
+    \end{minipage}%
+    \end{lrbox}%
+    \cuadernoNeedspace{\dimexpr\ht\cuadernoFigBox+\dp\cuadernoFigBox+8\p@\relax}%
+    \noindent\usebox{\cuadernoFigBox}%
+    \par\medskip
+  }%
+}
+\makeatother
+
+\usepackage{url}
+\def\UrlBreaks{\do\/\do\-\do\_\do\.\do\?\do\&\do\=\do\#}
+\Urlmuskip=0mu plus 1mu
+\sloppy
+\emergencystretch=3em
+\tolerance=2000
+\hbadness=2000
+
+\directlua{dofile("latex/cuaderno_wrap.lua")}
+\makeatletter
+\AtBeginDocument{%
+  \DeclareRobustCommand{\texttt}[1]{%
+    \begingroup
+    \ttfamily
+    \directlua{cuaderno_wrap_tt("\luaescapestring{\detokenize{#1}}")}%
+    \endgroup
+  }%
+}
+\makeatother
+
 % Portada, índice y contenido en páginas distintas
 \let\cuadernoTOC\tableofcontents
 \renewcommand{\tableofcontents}{\clearpage\cuadernoTOC\clearpage}

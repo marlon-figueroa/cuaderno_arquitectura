@@ -35,6 +35,7 @@ DEFAULT_LATEX_HEADER = SCRIPT_DIR / "latex" / "cuaderno_header.tex"
 PUPPETEER_CONFIG = SCRIPT_DIR / "latex" / "puppeteer-config.json"
 MERMAID_NAVY_CONFIG = SCRIPT_DIR / "latex" / "mermaid-navy.json"
 MERMAID_BW_CONFIG = SCRIPT_DIR / "latex" / "mermaid-bw.json"
+MERMAID_WHITE_CONFIG = SCRIPT_DIR / "latex" / "mermaid-white.json"
 SEQUENCE_NAVY_INIT = (
     "%%{init: {'theme': 'base', 'themeVariables': {"
     "'primaryColor': '#0A2540', 'primaryTextColor': '#ffffff', "
@@ -494,7 +495,13 @@ def mmdc_extra_args() -> list[str]:
     return []
 
 
-def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = False) -> bool:
+def run_mmdc(
+    mmd_path: Path,
+    out_path: Path,
+    navy: bool = False,
+    bw: bool = False,
+    white: bool = False,
+) -> bool:
     """Renderiza un .mmd a PNG con mmdc local o npx."""
     extra = mmdc_extra_args()
     base_args = [
@@ -507,23 +514,19 @@ def run_mmdc(mmd_path: Path, out_path: Path, navy: bool = False, bw: bool = Fals
         "-q",
         *extra,
     ]
+    config_path: Path | None = None
     if bw and MERMAID_BW_CONFIG.is_file():
-        base_args.extend(
-            [
-                "-c",
-                str(MERMAID_BW_CONFIG),
-                "--size",
-                "2200",
-                "-s",
-                "2",
-            ]
-        )
+        config_path = MERMAID_BW_CONFIG
     elif navy and MERMAID_NAVY_CONFIG.is_file():
+        config_path = MERMAID_NAVY_CONFIG
+    elif white and MERMAID_WHITE_CONFIG.is_file():
+        config_path = MERMAID_WHITE_CONFIG
+    if config_path is not None:
         base_args.extend(
             [
                 "-c",
-                str(MERMAID_NAVY_CONFIG),
-                "--size",
+                str(config_path),
+                "-w",
                 "2200",
                 "-s",
                 "2",
@@ -572,16 +575,8 @@ def render_mermaid_blocks(
     cache_dir = DIAGRAM_DIR / "_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     png_by_source: dict[str, Path] = {}
-    for old_mmd in DIAGRAM_DIR.glob("mermaid_*.mmd"):
-        old_png = old_mmd.with_suffix(".png")
-        if not (old_png.is_file() and old_png.stat().st_size > 400):
-            continue
-        src_text = old_mmd.read_text(encoding="utf-8")
-        digest = hashlib.sha1(src_text.encode("utf-8")).hexdigest()[:16]
-        cached_png = cache_dir / f"{digest}.png"
-        if not cached_png.is_file():
-            shutil.copy2(old_png, cached_png)
-        png_by_source[src_text] = cached_png
+    for cached_png in cache_dir.glob("*.png"):
+        png_by_source[cached_png.stem] = cached_png
 
     failures = 0
     pieces: list[str] = []
@@ -597,16 +592,22 @@ def render_mermaid_blocks(
         is_sequence = "sequenceDiagram" in body
         if is_sequence and not is_bw and "%%{init:" not in body:
             body = SEQUENCE_NAVY_INIT + body
+        theme = "bw" if is_bw else "navy" if is_sequence else "white"
         stem = f"mermaid_{index:02d}"
         mmd_file = DIAGRAM_DIR / f"{stem}.mmd"
         png_file = DIAGRAM_DIR / f"{stem}.png"
+        theme_file = DIAGRAM_DIR / f"{stem}.theme"
         mmd_body = body + "\n"
-        cached = png_by_source.get(mmd_body)
+        digest = hashlib.sha1(f"{theme}\n{mmd_body}".encode("utf-8")).hexdigest()[:16]
+        cached = png_by_source.get(digest)
         unchanged = (
             mmd_file.is_file()
             and mmd_file.read_text(encoding="utf-8") == mmd_body
             and png_file.is_file()
             and png_file.stat().st_size > 400
+            and png_file.stat().st_mtime >= mmd_file.stat().st_mtime
+            and theme_file.is_file()
+            and theme_file.read_text(encoding="utf-8").strip() == theme
         )
         if not unchanged:
             mmd_file.write_text(mmd_body, encoding="utf-8")
@@ -620,15 +621,21 @@ def render_mermaid_blocks(
         elif cached is not None and cached.is_file():
             if cached.resolve() != png_file.resolve():
                 shutil.copy2(cached, png_file)
+            theme_file.write_text(theme + "\n", encoding="utf-8")
             rendered = True
-            png_by_source[mmd_body] = png_file
         else:
-            rendered = run_mmdc(mmd_file, png_file, navy=is_sequence, bw=is_bw)
+            rendered = run_mmdc(
+                mmd_file,
+                png_file,
+                navy=is_sequence,
+                bw=is_bw,
+                white=theme == "white",
+            )
             if rendered:
-                digest = hashlib.sha1(mmd_body.encode("utf-8")).hexdigest()[:16]
                 cached_png = cache_dir / f"{digest}.png"
                 shutil.copy2(png_file, cached_png)
-                png_by_source[mmd_body] = cached_png
+                png_by_source[digest] = cached_png
+                theme_file.write_text(theme + "\n", encoding="utf-8")
         if not rendered:
             failures += 1
             if progress is not None:
