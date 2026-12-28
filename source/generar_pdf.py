@@ -151,7 +151,7 @@ def take_figura_caption(preceding: str, body: str, index: int) -> tuple[str, str
 LATEX_PACKAGES_HINT = (
     "collection-langspanish polyglossia fontspec xcolor hyperref bookmark "
     "geometry titlesec listings enumitem tools booktabs caption "
-    "fancyvrb framed luaotfload lualatex-math unicode-math lm-math "
+    "fancyvrb fvextra lineno framed luaotfload lualatex-math unicode-math lm-math "
     "selnolig microtype upquote"
 )
 
@@ -706,7 +706,12 @@ def run_pandoc(
     latex_bin = find_lualatex()
     if fmt == "pdf" and latex_bin:
         tex_bin = str(Path(latex_bin).parent)
-        env = {**os.environ, "PATH": f"{tex_bin}:{os.environ.get('PATH', '')}"}
+        latex_dir = str((SCRIPT_DIR / "latex").resolve())
+        env = {
+            **os.environ,
+            "PATH": f"{tex_bin}:{os.environ.get('PATH', '')}",
+            "TEXINPUTS": f"{latex_dir}:{os.environ.get('TEXINPUTS', '')}:",
+        }
 
     engine_label = (
         f"Compilando {fmt.upper()} (Pandoc + {pdf_engine})"

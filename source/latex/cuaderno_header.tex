@@ -47,9 +47,34 @@
 \titleformat{\subsubsection}
   {\color{cuadernoH2}\large\bfseries}{}{0em}{}
 
+% Scripts / bloques de código: 9 pt en negrita en toda la obra.
+% Latin Modern Mono no tiene bold propio; LM Mono Light Bold es la negrita real.
+\newfontface\cuadernoScriptFont{lmmonolt10-bold.otf}[
+  ItalicFont = lmmonolt10-boldoblique.otf,
+]
+\newcommand{\cuadernoScriptStyle}{%
+  \cuadernoScriptFont
+  \fontsize{9}{11.5}\selectfont
+}
+
+\usepackage{fvextra}
+\AtBeginDocument{%
+  \RecustomVerbatimEnvironment{Highlighting}{Verbatim}{%
+    commandchars=\\\{\},%
+    breaklines=true,%
+    breakanywhere=true,%
+    formatcom=\cuadernoScriptStyle
+  }%
+  \DefineVerbatimEnvironment{verbatim}{Verbatim}{%
+    breaklines=true,%
+    breakanywhere=true,%
+    formatcom=\cuadernoScriptStyle
+  }%
+}
+
 \usepackage{listings}
 \lstset{
-  basicstyle=\ttfamily\small,
+  basicstyle=\cuadernoScriptFont\fontsize{9}{11.5}\selectfont,
   breaklines=true,
   frame=single,
   rulecolor=\color{cuadernoAccent},

@@ -110,7 +110,8 @@ pre {
   border-left: 3px solid #ddd;
   padding: 0.5em 0.8em;
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 0.9em;
+  font-size: 9pt;
+  font-weight: bold;
   overflow-x: auto;
   margin: 1em 0;
 }
