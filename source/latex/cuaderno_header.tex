@@ -19,8 +19,10 @@
   \Gscale@div\@tempa{0.42\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
   \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
   \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi
-  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
-  \else\usebox{\pandoc@box}%
+  \ifdim\@tempa\p@<\p@
+    \scalebox{0.8}{\scalebox{\@tempa}{\usebox\pandoc@box}}%
+  \else
+    \scalebox{0.8}{\usebox{\pandoc@box}}%
   \fi
 }
 \AtBeginDocument{%
