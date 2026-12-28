@@ -26,7 +26,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-from datetime import datetime
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -461,8 +460,6 @@ def build_metadata_override(args: argparse.Namespace) -> Path | None:
 
 def merge_chapters(
     project_dir: Path,
-    author: str | None,
-    date: str | None,
     progress: PipelineProgress | None = None,
 ) -> Path | None:
     chapters = get_chapters(project_dir)
@@ -474,18 +471,8 @@ def merge_chapters(
         return None
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    pub_date = date or datetime.now().strftime("%Y-%m-%d")
-    author_line = author or "Ing. Marlon Ernesto Figueroa Fuentes"
 
     with MASTER_MD.open("w", encoding="utf-8") as out:
-        out.write(
-            f"""# Cuadernillo de Arquitectura de Software
-
-**Autor:** {author_line}  
-**Fecha:** {pub_date}
-
-"""
-        )
         for i, ch_path in enumerate(chapters, start=1):
             if i > 1:
                 out.write(PAGE_BREAK)
@@ -781,7 +768,7 @@ def main() -> int:
     effective_meta = override or (meta_path if meta_path.exists() else None)
 
     progress.stage(6, "Unir capítulos")
-    master = merge_chapters(project_dir, args.author, args.date, progress)
+    master = merge_chapters(project_dir, progress)
     if not master:
         return 1
 
